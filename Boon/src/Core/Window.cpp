@@ -2,266 +2,330 @@
 #include "Core/Assert.h"
 #include "Core/Application.h"
 #include "Core/BitFlag.h"
+#include "Core/FileSystem.h"
 
 #include "Event/EventBus.h"
 #include "Event/WindowEvents.h"
 
-#include <stb_image.h> //icon
+#include <stb_image.h>
 #include <GLFW/glfw3.h>
-#include <iostream>
+
 #include <functional>
+#include <iostream>
 
 namespace Boon
 {
-	//========================================================
-	// Impl
-	//========================================================
+    //========================================================
+    // Impl
+    //========================================================
 
-	class Window::GlfwWindowImpl final
-	{
-	public:
-		GlfwWindowImpl(const WindowDesc& desc)
-			: m_Desc{ desc }
-		{
+    class Window::GlfwWindowImpl final
+    {
+    public:
+        GlfwWindowImpl(const WindowDesc& desc)
+            : m_Desc{ desc }
+        {
+        }
 
-		}
+        ~GlfwWindowImpl()
+        {
+        }
 
-		~GlfwWindowImpl()
-		{
-			
-		}
-		
-		static std::unique_ptr<GlfwWindowImpl> Create(const WindowDesc& desc)
-		{
-			return std::make_unique<GlfwWindowImpl>(desc);
-		}
+        static std::unique_ptr<GlfwWindowImpl> Create(const WindowDesc& desc)
+        {
+            return std::make_unique<GlfwWindowImpl>(desc);
+        }
 
-		void Init()
-		{
-			static bool glfwInitialized{ false };
-			if (!glfwInitialized)
-			{
-				if (!glfwInit())
-				{
-					std::cout << "Failed to initialize glfw\n";
-					return;
-				}
+        void Init()
+        {
+            static bool glfwInitialized{ false };
 
-				glfwInitialized = true;
-			}
+            if (!glfwInitialized)
+            {
+                if (!glfwInit())
+                {
+                    std::cout << "Failed to initialize GLFW\n";
+                    return;
+                }
 
-			if (BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::Borderless))
-			{
-				glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
-			}
+                glfwInitialized = true;
+            }
 
-			m_pWindow = glfwCreateWindow(static_cast<int>(m_Desc.width), static_cast<int>(m_Desc.height), m_Desc.name.c_str(), nullptr, nullptr);
-			glfwMakeContextCurrent(m_pWindow);
+            if (BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::Borderless))
+                glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
 
-			if (!m_Desc.icon.empty())
-				SetWindowIcon(m_pWindow, m_Desc.icon.string().c_str());
+            if (!BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::Resizable))
+                glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
-			glfwSwapInterval(1);
+            GLFWmonitor* monitor = nullptr;
 
-			glfwSetWindowUserPointer(m_pWindow, this);
+            if (BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::FullScreen))
+                monitor = glfwGetPrimaryMonitor();
 
-			glfwSetFramebufferSizeCallback(m_pWindow, [](GLFWwindow* win, int w, int h)
-				{
-					GlfwWindowImpl* pInstance = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
-					if (pInstance)
-						pInstance->OnResize(w, h);
-				});
+            m_pWindow = glfwCreateWindow(
+                static_cast<int>(m_Desc.width),
+                static_cast<int>(m_Desc.height),
+                m_Desc.name.c_str(),
+                monitor,
+                nullptr);
 
-			glfwSetWindowCloseCallback(m_pWindow, [](GLFWwindow* window)
-				{
-					auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(window));
+            if (!m_pWindow)
+            {
+                std::cout << "Failed to create GLFW window\n";
+                return;
+            }
 
-					if (!self)
-						return;
+            glfwMakeContextCurrent(m_pWindow);
 
-					self->GetEventBus().Post(WindowCloseEvent());
-				});
+            if (!m_Desc.icon.empty())
+                SetWindowIcon(m_pWindow, m_Desc.icon);
 
-			glfwSetKeyCallback(m_pWindow, [](GLFWwindow* win, int key, int scancode, int action, int mods)
-				{
-					auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
-					if (!self || !self->m_Desc.pInput)
-						return;
+            glfwSwapInterval(BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::Vsync) ? 1 : 0);
 
-					self->m_Desc.pInput->KeyCallback(key, action);
-				});
+            glfwSetWindowUserPointer(m_pWindow, this);
 
-			glfwSetMouseButtonCallback(m_pWindow, [](GLFWwindow* win, int button, int action, int)
-				{
-					auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
-					if (!self || !self->m_Desc.pInput)
-						return;
+            glfwSetFramebufferSizeCallback(m_pWindow, [](GLFWwindow* win, int w, int h)
+                {
+                    GlfwWindowImpl* pInstance = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
+                    if (pInstance)
+                        pInstance->OnResize(w, h);
+                });
 
-					self->m_Desc.pInput->MouseButtonCallback(button, action);
-				});
-			glfwSetCursorPosCallback(m_pWindow, [](GLFWwindow* win, double xpos, double ypos)
-				{
-					auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
-					if (!self || !self->m_Desc.pInput)
-						return;
+            glfwSetWindowCloseCallback(m_pWindow, [](GLFWwindow* window)
+                {
+                    auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(window));
+                    if (!self)
+                        return;
 
-					self->m_Desc.pInput->CursorPosCallback(xpos, ypos);
-				});
-			glfwSetScrollCallback(m_pWindow, [](GLFWwindow* win, double xoffset, double yoffset)
-				{
-					auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
-					if (!self || !self->m_Desc.pInput)
-						return;
+                    self->GetEventBus().Post(WindowCloseEvent());
+                });
 
-					self->m_Desc.pInput->ScrollCallback(xoffset, yoffset);
-				});
-		}
+            glfwSetKeyCallback(m_pWindow, [](GLFWwindow* win, int key, int, int action, int)
+                {
+                    auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
+                    if (!self || !self->m_Desc.pInput)
+                        return;
 
-		void Destroy()
-		{
-			glfwDestroyWindow(m_pWindow);
-			glfwTerminate();
-		}
+                    self->m_Desc.pInput->KeyCallback(key, action);
+                });
 
-		void Update()
-		{
-			glfwPollEvents();
-		}
+            glfwSetMouseButtonCallback(m_pWindow, [](GLFWwindow* win, int button, int action, int)
+                {
+                    auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
+                    if (!self || !self->m_Desc.pInput)
+                        return;
 
-		bool ShouldClose() const
-		{
-			return glfwWindowShouldClose(m_pWindow);
-		}
+                    self->m_Desc.pInput->MouseButtonCallback(button, action);
+                });
 
-		void* GetApiWindow()
-		{
-			return m_pWindow;
-		}
+            glfwSetCursorPosCallback(m_pWindow, [](GLFWwindow* win, double xpos, double ypos)
+                {
+                    auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
+                    if (!self || !self->m_Desc.pInput)
+                        return;
 
-		void Present()
-		{
-			//glFlush();
-			glfwSwapBuffers(m_pWindow);
-		}
+                    self->m_Desc.pInput->CursorPosCallback(xpos, ypos);
+                });
 
-		EventBus& GetEventBus()
-		{
-			return *m_Desc.pEventBus;
-		}
+            glfwSetScrollCallback(m_pWindow, [](GLFWwindow* win, double xoffset, double yoffset)
+                {
+                    auto* self = static_cast<GlfwWindowImpl*>(glfwGetWindowUserPointer(win));
+                    if (!self || !self->m_Desc.pInput)
+                        return;
 
-		void SetTitle(const std::string& title)
-		{
-			m_Desc.name = title;
-			glfwSetWindowTitle(m_pWindow, title.c_str());
-		}
+                    self->m_Desc.pInput->ScrollCallback(xoffset, yoffset);
+                });
+        }
 
-		uint32_t GetWidth() const
-		{
-			return m_Desc.width;
-		}
+        void Destroy()
+        {
+            if (m_pWindow)
+            {
+                glfwDestroyWindow(m_pWindow);
+                m_pWindow = nullptr;
+            }
 
-		uint32_t GetHeight() const
-		{
-			return m_Desc.height;
-		}
+            // Do not glfwTerminate() here if you may create/recreate windows.
+            // It should be done once at application shutdown if needed.
+        }
 
-		bool SetWindowIcon(GLFWwindow* window, const char* path)
-		{
-			int width, height, channels;
-			unsigned char* pixels = stbi_load(path, &width, &height, &channels, 4);
-			if (!pixels)
-			{
-				std::cerr << "Failed to load icon: " << path << '\n';
-				return false;
-			}
+        void Update()
+        {
+            glfwPollEvents();
+        }
 
-			GLFWimage image;
-			image.width = width;
-			image.height = height;
-			image.pixels = pixels;
+        bool ShouldClose() const
+        {
+            return m_pWindow ? glfwWindowShouldClose(m_pWindow) : true;
+        }
 
-			glfwSetWindowIcon(window, 1, &image);
+        void* GetApiWindow()
+        {
+            return m_pWindow;
+        }
 
-			stbi_image_free(pixels);
-			return true;
-		}
+        void Present()
+        {
+            if (m_pWindow)
+                glfwSwapBuffers(m_pWindow);
+        }
 
-	private:
-		void OnResize(int width, int height)
-		{
-			m_Desc.width = width;
-			m_Desc.height = height;
-			glViewport(0, 0, width, height);
-			GetEventBus().Post(WindowResizeEvent(width, height));
-		}
+        EventBus& GetEventBus()
+        {
+            return *m_Desc.pEventBus;
+        }
 
-		WindowDesc m_Desc;
-		GLFWwindow* m_pWindow{ nullptr };
-		bool m_Resize{ true };
-	};
+        void SetTitle(const std::string& title)
+        {
+            m_Desc.name = title;
 
-	//========================================================
-	// window
-	//========================================================
+            if (m_pWindow)
+                glfwSetWindowTitle(m_pWindow, title.c_str());
+        }
 
-	Window::Window(const WindowDesc& desc)
-		: m_pImpl{ GlfwWindowImpl::Create(desc) }
-	{
-		Init();
-	}
+        uint32_t GetWidth() const
+        {
+            return m_Desc.width;
+        }
 
-	Window::~Window()
-	{
-	}
+        uint32_t GetHeight() const
+        {
+            return m_Desc.height;
+        }
 
-	void Window::Init()
-	{
-		m_pImpl->Init();
-	}
+        bool SetWindowIcon(GLFWwindow* window, const std::filesystem::path& path)
+        {
+#if defined(__EMSCRIPTEN__)
+            return false;
+#else
+            const std::filesystem::path normalizedPath = FileSystem::Normalize(path);
 
-	void Window::Destroy()
-	{
-		m_pImpl->Destroy();
-	}
+            const Buffer iconData = FileSystem::ReadBytes(normalizedPath);
 
-	bool Window::Update()
-	{
-		m_pImpl->Update();
-		return ShouldClose();
-	}
+            if (iconData.Empty())
+            {
+                std::cerr << "Failed to read window icon: "
+                    << normalizedPath.string() << '\n';
+                return false;
+            }
 
-	bool Window::ShouldClose() const
-	{
-		return m_pImpl->ShouldClose();
-	}
+            int width = 0;
+            int height = 0;
+            int channels = 0;
 
-	void* Window::GetApiWindow()
-	{
-		return m_pImpl->GetApiWindow();
-	}
+            unsigned char* pixels = stbi_load_from_memory(
+                iconData.Data(),
+                static_cast<int>(iconData.Size()),
+                &width,
+                &height,
+                &channels,
+                4);
 
-	void Window::Present()
-	{
-		return m_pImpl->Present();
-	}
+            if (!pixels)
+            {
+                std::cerr << "Failed to decode window icon: "
+                    << normalizedPath.string() << '\n';
+                return false;
+            }
 
-	void Window::SetTitle(const std::string& title)
-	{
-		m_pImpl->SetTitle(title);
-	}
+            GLFWimage image{};
+            image.width = width;
+            image.height = height;
+            image.pixels = pixels;
 
-	uint32_t Window::GetWidth() const
-	{
-		return m_pImpl->GetWidth();
-	}
+            glfwSetWindowIcon(window, 1, &image);
 
-	uint32_t Window::GetHeight() const
-	{
-		return m_pImpl->GetHeight();
-	}
+            stbi_image_free(pixels);
+            return true;
+#endif
+        }
 
-	std::shared_ptr<Window> Window::Create(const WindowDesc& desc)
-	{
-		return std::make_shared<Window>(desc);
-	}
+    private:
+        void OnResize(int width, int height)
+        {
+            m_Desc.width = static_cast<uint32_t>(width);
+            m_Desc.height = static_cast<uint32_t>(height);
+
+            glViewport(0, 0, width, height);
+
+            GetEventBus().Post(WindowResizeEvent(width, height));
+        }
+
+    private:
+        WindowDesc m_Desc;
+        GLFWwindow* m_pWindow{ nullptr };
+    };
+
+    //========================================================
+    // Window
+    //========================================================
+
+    Window::Window(const WindowDesc& desc)
+        : m_pImpl{ GlfwWindowImpl::Create(desc) }
+    {
+        Init();
+    }
+
+    Window::~Window()
+    {
+        Destroy();
+    }
+
+    void Window::Init()
+    {
+        if (m_pImpl)
+            m_pImpl->Init();
+    }
+
+    void Window::Destroy()
+    {
+        if (m_pImpl)
+            m_pImpl->Destroy();
+    }
+
+    bool Window::Update()
+    {
+        if (!m_pImpl)
+            return false;
+
+        m_pImpl->Update();
+        return ShouldClose();
+    }
+
+    bool Window::ShouldClose() const
+    {
+        return m_pImpl ? m_pImpl->ShouldClose() : true;
+    }
+
+    void* Window::GetApiWindow()
+    {
+        return m_pImpl ? m_pImpl->GetApiWindow() : nullptr;
+    }
+
+    void Window::Present()
+    {
+        if (m_pImpl)
+            m_pImpl->Present();
+    }
+
+    void Window::SetTitle(const std::string& title)
+    {
+        if (m_pImpl)
+            m_pImpl->SetTitle(title);
+    }
+
+    uint32_t Window::GetWidth() const
+    {
+        return m_pImpl ? m_pImpl->GetWidth() : 0;
+    }
+
+    uint32_t Window::GetHeight() const
+    {
+        return m_pImpl ? m_pImpl->GetHeight() : 0;
+    }
+
+    std::shared_ptr<Window> Window::Create(const WindowDesc& desc)
+    {
+        return std::make_shared<Window>(desc);
+    }
 }

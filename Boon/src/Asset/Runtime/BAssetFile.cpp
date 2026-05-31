@@ -1,56 +1,77 @@
 #include "Asset/Runtime/BAssetFile.h"
 
-#include <fstream>
+#include "Core/FileSystem.h"
 
 namespace Boon
 {
-    bool BAssetFile::Write(const std::filesystem::path& path, const AssetMeta& meta, const Buffer& payload)
+    bool BAssetFile::Write(
+        const std::filesystem::path& path,
+        const AssetMeta& meta,
+        const Buffer& payload)
     {
         if (!meta.IsValid())
             return false;
 
-        std::filesystem::create_directories(path.parent_path());
+        if (path.has_parent_path())
+            FileSystem::CreateFolders(FileSystem::ParentPath(path));
 
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        if (!file)
-            return false;
+        Buffer fileBuffer;
+        fileBuffer.Reserve(sizeof(Header) + payload.Size());
 
         Header header{};
         header.type = static_cast<uint32_t>(meta.type);
         header.uuid = static_cast<uint64_t>(meta.uuid);
         header.payloadSize = static_cast<uint64_t>(payload.Size());
 
-        file.write(reinterpret_cast<const char*>(&header), sizeof(Header));
+        fileBuffer.Write(header);
 
         if (!payload.Empty())
-            file.write(reinterpret_cast<const char*>(payload.Data()), static_cast<std::streamsize>(payload.Size()));
+            fileBuffer.Append(payload);
 
-        return static_cast<bool>(file);
+        return FileSystem::WriteBytes(path, fileBuffer);
     }
 
-    bool BAssetFile::Read(const std::filesystem::path& path, AssetMeta& outMeta, Buffer& outPayload)
+    bool BAssetFile::Read(
+        const std::filesystem::path& path,
+        AssetMeta& outMeta,
+        Buffer& outPayload)
     {
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
+        Buffer fileBuffer = FileSystem::ReadBytes(path);
+
+        if (fileBuffer.Size() < sizeof(Header))
             return false;
 
-        Header header{};
-        file.read(reinterpret_cast<char*>(&header), sizeof(Header));
+        size_t offset = 0;
 
-        if (!file || header.magic != Magic || header.version != Version)
+        const Header header = fileBuffer.Read<Header>(offset);
+
+        if (header.magic != Magic)
             return false;
+
+        if (header.version != Version)
+            return false;
+
+        if (fileBuffer.Size() < sizeof(Header) + header.payloadSize)
+        {
+            return false;
+        }
 
         outMeta = {};
         outMeta.uuid = AssetHandle(header.uuid);
         outMeta.type = static_cast<AssetType>(header.type);
-        outMeta.runtimePath = path.lexically_normal();
+        outMeta.runtimePath = FileSystem::Normalize(path);
 
         outPayload.Clear();
         outPayload.Resize(static_cast<size_t>(header.payloadSize));
 
         if (header.payloadSize > 0)
-            file.read(reinterpret_cast<char*>(outPayload.Data()), static_cast<std::streamsize>(header.payloadSize));
+        {
+            fileBuffer.ReadRaw(
+                outPayload.Data(),
+                static_cast<size_t>(header.payloadSize),
+                offset);
+        }
 
-        return static_cast<bool>(file);
+        return true;
     }
 }

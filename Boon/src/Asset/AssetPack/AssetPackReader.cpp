@@ -1,20 +1,15 @@
 #include "Asset/AssetPack/AssetPackReader.h"
 #include "Asset/Runtime/BAssetFile.h"
 
-#include <cstdio>
+#include "Core/FileSystem.h"
+
 #include <cstring>
 
 namespace Boon
 {
-    AssetPackReader::~AssetPackReader()
-    {
-        if (m_File)
-            fclose(m_File);
-    }
-
     std::string AssetPackReader::NormalizePathKey(const std::filesystem::path& path)
     {
-        std::string key = path.lexically_normal().generic_string();
+        std::string key = FileSystem::ToGenericString(FileSystem::NormalizeLexical(path));
 
         while (!key.empty() && key.front() == '/')
             key.erase(key.begin());
@@ -24,14 +19,12 @@ namespace Boon
 
     bool AssetPackReader::Open(const std::filesystem::path& path)
     {
-        if (m_File)
-        {
-            fclose(m_File);
-            m_File = nullptr;
-        }
+        m_Data.Clear();
+        m_AssetPack.m_Entries.clear();
+        m_RuntimePathToHandle.clear();
 
-        fopen_s(&m_File, path.string().c_str(), "rb");
-        if (!m_File)
+        m_Data = FileSystem::ReadBytes(path);
+        if (m_Data.Empty())
             return false;
 
         if (!ReadBytes(0, sizeof(m_AssetPack.m_Header), &m_AssetPack.m_Header))
@@ -40,49 +33,70 @@ namespace Boon
         if (m_AssetPack.m_Header.magic != 0x424F4F4E)
             return false;
 
-        std::vector<uint8_t> registryData(m_AssetPack.m_Header.registrySize);
-        if (!ReadBytes(m_AssetPack.m_Header.registryOffset, m_AssetPack.m_Header.registrySize, registryData.data()))
+        if (m_AssetPack.m_Header.registryOffset + m_AssetPack.m_Header.registrySize > m_Data.Size())
             return false;
 
+        Buffer registryData{};
+        registryData.Resize(static_cast<size_t>(m_AssetPack.m_Header.registrySize));
+
+        if (!ReadBytes(
+            m_AssetPack.m_Header.registryOffset,
+            m_AssetPack.m_Header.registrySize,
+            registryData.Data()))
+        {
+            return false;
+        }
+
         size_t cursor = 0;
-        m_AssetPack.m_Entries.clear();
-        m_RuntimePathToHandle.clear();
 
         for (uint16_t i = 0; i < m_AssetPack.m_Header.assetCount; ++i)
         {
-            UUID id;
-            std::memcpy(&id, registryData.data() + cursor, sizeof(UUID));
+            if (cursor + sizeof(UUID) + sizeof(AssetType) + sizeof(uint64_t) * 2 > registryData.Size())
+                return false;
+
+            UUID id{};
+            std::memcpy(&id, registryData.Data() + cursor, sizeof(UUID));
             cursor += sizeof(UUID);
 
-            AssetType type;
-            std::memcpy(&type, registryData.data() + cursor, sizeof(AssetType));
+            AssetType type{};
+            std::memcpy(&type, registryData.Data() + cursor, sizeof(AssetType));
             cursor += sizeof(AssetType);
 
             uint64_t offset = 0;
             uint64_t size = 0;
 
-            std::memcpy(&offset, registryData.data() + cursor, sizeof(uint64_t));
+            std::memcpy(&offset, registryData.Data() + cursor, sizeof(uint64_t));
             cursor += sizeof(uint64_t);
 
-            std::memcpy(&size, registryData.data() + cursor, sizeof(uint64_t));
+            std::memcpy(&size, registryData.Data() + cursor, sizeof(uint64_t));
             cursor += sizeof(uint64_t);
 
             std::string runtimePath{};
 
             if (m_AssetPack.m_Header.version >= 2)
             {
+                if (cursor + sizeof(uint32_t) > registryData.Size())
+                    return false;
+
                 uint32_t pathLength = 0;
-                std::memcpy(&pathLength, registryData.data() + cursor, sizeof(uint32_t));
+                std::memcpy(&pathLength, registryData.Data() + cursor, sizeof(uint32_t));
                 cursor += sizeof(uint32_t);
+
+                if (cursor + pathLength > registryData.Size())
+                    return false;
 
                 if (pathLength > 0)
                 {
                     runtimePath.assign(
-                        reinterpret_cast<const char*>(registryData.data() + cursor),
+                        reinterpret_cast<const char*>(registryData.Data() + cursor),
                         pathLength);
+
                     cursor += pathLength;
                 }
             }
+
+            if (offset + size > m_Data.Size())
+                return false;
 
             PackedAssetEntry entry{};
             entry.id = id;
@@ -133,8 +147,6 @@ namespace Boon
         if (!ReadBytes(entry.dataOffset, entry.dataSize, packedData.Data()))
             return false;
 
-        // New packs should store the raw serialized asset payload. Older packs stored the
-        // entire .basset file. Accept both so existing packs do not instantly break.
         if (packedData.Size() >= sizeof(BAssetFile::Header))
         {
             BAssetFile::Header header{};
@@ -150,8 +162,14 @@ namespace Boon
                     return false;
 
                 outBuffer.Resize(payloadSize);
+
                 if (payloadSize > 0)
-                    std::memcpy(outBuffer.Data(), packedData.Data() + sizeof(BAssetFile::Header), payloadSize);
+                {
+                    std::memcpy(
+                        outBuffer.Data(),
+                        packedData.Data() + sizeof(BAssetFile::Header),
+                        payloadSize);
+                }
 
                 return true;
             }
@@ -163,13 +181,20 @@ namespace Boon
 
     bool AssetPackReader::ReadBytes(uint64_t offset, uint64_t size, void* outBuffer) const
     {
-        if (!m_File || !outBuffer)
+        if (!outBuffer)
             return false;
 
-        if (fseek(m_File, static_cast<long>(offset), SEEK_SET) != 0)
+        if (offset + size > m_Data.Size())
             return false;
 
-        const size_t read = fread(outBuffer, 1, static_cast<size_t>(size), m_File);
-        return read == size;
+        if (size == 0)
+            return true;
+
+        std::memcpy(
+            outBuffer,
+            m_Data.Data() + static_cast<size_t>(offset),
+            static_cast<size_t>(size));
+
+        return true;
     }
 }

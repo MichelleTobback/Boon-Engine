@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <cstring>
 #include <filesystem>
+#include <Core/FileDialog.h>
 
 #include "Core/FileSystem.h"
 
@@ -126,7 +127,7 @@ void NewProjectDialog::RenderDialog()
 
     if (ImGui::Button("Browse", ImVec2(100.0f, 0.0f)))
     {
-        std::filesystem::path selected = FileSystem::OpenFolderDialog();
+        std::filesystem::path selected = FileDialog::OpenFolderBlocking().FirstPath();
         if (!selected.empty())
         {
             m_Settings.Location = selected.string();

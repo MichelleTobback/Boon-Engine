@@ -2,8 +2,10 @@
 
 #include "Asset/Runtime/BAssetFile.h"
 #include "Asset/Source/IAssetSource.h"
+#include "Core/FileSystem.h"
 
 #include <filesystem>
+#include <utility>
 
 namespace Boon
 {
@@ -11,7 +13,7 @@ namespace Boon
     {
     public:
         explicit FolderAssetSource(std::filesystem::path root)
-            : m_Root(std::move(root).lexically_normal())
+            : m_Root(FileSystem::Normalize(std::move(root)))
         {
         }
 
@@ -24,7 +26,7 @@ namespace Boon
             if (!BAssetFile::Read(fullPath, outMeta, outPayload))
                 return false;
 
-            outMeta.runtimePath = runtimePath.lexically_normal();
+            outMeta.runtimePath = FileSystem::NormalizeLexical(runtimePath);
             return true;
         }
 
@@ -34,7 +36,10 @@ namespace Boon
             return false;
         }
 
-        const std::filesystem::path& GetRoot() const { return m_Root; }
+        const std::filesystem::path& GetRoot() const
+        {
+            return m_Root;
+        }
 
     private:
         std::filesystem::path Resolve(const std::filesystem::path& path) const
@@ -42,11 +47,14 @@ namespace Boon
             if (path.empty())
                 return {};
 
-            if (path.is_absolute())
-                return std::filesystem::exists(path) ? path.lexically_normal() : std::filesystem::path{};
+            std::filesystem::path candidate;
 
-            const std::filesystem::path candidate = (m_Root / path).lexically_normal();
-            return std::filesystem::exists(candidate) ? candidate : std::filesystem::path{};
+            if (FileSystem::IsAbsolute(path))
+                candidate = FileSystem::Normalize(path);
+            else
+                candidate = FileSystem::Normalize(m_Root / path);
+
+            return FileSystem::Exists(candidate) ? candidate : std::filesystem::path{};
         }
 
     private:

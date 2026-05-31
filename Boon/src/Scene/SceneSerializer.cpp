@@ -7,9 +7,9 @@
 
 #include "Scene/GameObject.h"
 #include "Reflection/BClass.h"
+#include "Core/FileSystem.h"
 
 #include <iostream>
-#include <fstream>
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
@@ -161,23 +161,35 @@ void Boon::SceneSerializer::Serialize(const std::filesystem::path& dst)
 
             j["objects"].push_back(jObj);
         });
-
-    std::ofstream file(dst);
-    file << j.dump(4);
+        
+        FileSystem::WriteText(FileSystem::Normalize(dst),j.dump(4));
 }
 
 
 void Boon::SceneSerializer::Deserialize(const std::filesystem::path& src)
 {
-    std::ifstream file(src);
-    if (!file.is_open())
+    const std::filesystem::path normalizedPath = FileSystem::Normalize(src);
+
+    const std::string text = FileSystem::ReadText(normalizedPath);
+
+    if (text.empty())
     {
-        BOON_LOG_ERROR("Could not open scene file: {}", src.string());
+        BOON_LOG_ERROR("Could not open scene file: {}", normalizedPath.string());
         return;
     }
 
     json j;
-    file >> j;
+
+    try
+    {
+        j = json::parse(text);
+    }
+    catch (const std::exception& e)
+    {
+        BOON_LOG_ERROR("Failed to parse scene file '{}': {}", normalizedPath.string(), e.what());
+
+        return;
+    }
 
     // Load scene name
     m_Context.m_Name = j["scene"].get<std::string>();

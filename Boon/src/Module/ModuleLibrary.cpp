@@ -2,6 +2,7 @@
 #include "Module/ModuleManifestLoader.h"
 #include "Module/ModuleInstance.h"
 #include "Core/DynamicLibrary.h"
+#include "Core/FileSystem.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -14,7 +15,7 @@
 namespace Boon
 {
     ModuleLibrary::ModuleLibrary(const std::filesystem::path& projectRoot)
-        : m_ProjectRoot{projectRoot}
+        : m_ProjectRoot{ FileSystem::Normalize(projectRoot) }
     {
     }
 
@@ -220,7 +221,7 @@ namespace Boon
         const std::string extension = ".so";
 #endif
 
-        return m_ProjectRoot / entry.Directory / config / entry.Subdirectory / (entry.Name + extension);
+        return FileSystem::Normalize(m_ProjectRoot / entry.Directory / config / entry.Subdirectory / (entry.Name + extension));
     }
 
     bool ModuleLibrary::LoadModuleInternal(
@@ -228,20 +229,17 @@ namespace Boon
         ModuleContext& ctx,
         uint64_t reloadGeneration)
     {
-        if (!std::filesystem::exists(originalPath))
+        if (!FileSystem::Exists(originalPath))
         {
-            std::cerr << "Module DLL does not exist: "
-                << originalPath << "\n";
+            std::cerr << "Module DLL does not exist: " << originalPath << "\n";
             return false;
         }
 
-        const std::filesystem::path loadedPath =
-            MakeHotReloadCopyPath(originalPath, reloadGeneration);
+        const std::filesystem::path loadedPath = MakeHotReloadCopyPath(originalPath, reloadGeneration);
 
         if (!CopyModuleForHotReload(originalPath, loadedPath))
         {
-            std::cerr << "Failed to copy module for hot reload: "
-                << originalPath << "\n";
+            std::cerr << "Failed to copy module for hot reload: " << originalPath << "\n";
             return false;
         }
 
@@ -341,8 +339,7 @@ namespace Boon
         const std::filesystem::path& originalPath,
         uint64_t generation) const
     {
-        const std::filesystem::path dir =
-            originalPath.parent_path() / ".hotreload";
+        const std::filesystem::path dir = FileSystem::ParentPath(originalPath) / ".hotreload";
 
         const std::string stem = originalPath.stem().string();
         const std::string ext = originalPath.extension().string();
@@ -353,32 +350,22 @@ namespace Boon
         const uint32_t processId = static_cast<uint32_t>(::getpid());
 #endif
 
-        return dir / (
-            stem +
-            ".pid" + std::to_string(processId) +
-            ".loaded." + std::to_string(generation) +
-            ext
-            );
+        return FileSystem::Normalize(dir / (stem +
+                ".pid" + std::to_string(processId) +
+                ".loaded." + std::to_string(generation) +
+                ext));
     }
 
     bool ModuleLibrary::CopyModuleForHotReload(
         const std::filesystem::path& originalPath,
         const std::filesystem::path& copyPath) const
     {
-        std::error_code ec;
-
-        std::filesystem::create_directories(copyPath.parent_path(), ec);
-
-        if (ec)
+        if (!FileSystem::CreateFolders(FileSystem::ParentPath(copyPath)))
+        {
             return false;
+        }
 
-        std::filesystem::copy_file(
-            originalPath,
-            copyPath,
-            std::filesystem::copy_options::overwrite_existing,
-            ec);
-
-        return !ec;
+        return FileSystem::Copy(originalPath, copyPath, true);
     }
 
     void ModuleLibrary::DeleteLoadedCopy(const std::filesystem::path& path) const
@@ -386,7 +373,6 @@ namespace Boon
         if (path.empty())
             return;
 
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
+        FileSystem::Remove(path);
     }
 }

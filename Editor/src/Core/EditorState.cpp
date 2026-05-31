@@ -37,6 +37,7 @@
 #include <Core/ServiceLocator.h>
 #include <Core/Time.h>
 #include <Core/FileSystem.h>
+#include <Core/FileDialog.h>
 
 #include <Event/EventBus.h>
 #include <Event/SceneEvents.h>
@@ -318,14 +319,14 @@ void EditorState::RenderMenuBar()
 			{
 				OnStopPlay();
 			}
-			FileSystem::OpenDialogOptions options{};
-			options.filters = { FileSystem::FileFilter{ L"Boon Project", L"*.bproj" } };
-			options.title = L"Open Project";
-			FileSystem::Path projPath = FileSystem::OpenFileDialog(options);
+			FileDialog::Options option{};
+			option.filters = { FileDialog::FileFilter{ L"Boon Project", L"*.bproj" } };
+			option.title = L"Open Project";
+			auto pathResult = FileDialog::OpenFileBlocking(option);
 
-			if (!projPath.empty())
+			if (pathResult.Succeeded())
 			{
-				auto projectFile = ProjectLoader::LoadFromFile(projPath);
+				auto projectFile = ProjectLoader::LoadFromFile(pathResult.FirstPath());
 				Application::Get().GetStateMachine()->RequestStateChange(std::make_shared<EditorState>(projectFile.Value));
 			}
 		}
@@ -351,16 +352,15 @@ void EditorState::RenderMenuBar()
 		{
 			if (m_PlayState != EditorPlayState::Play)
 			{
-				FileSystem::OpenDialogOptions options{};
-				options.filters = { FileSystem::FileFilter{ L"Boon Project", L"*.scene" } };
-				options.title = L"Save Scene";
-				options.initialPath = m_Context.m_CurrentProject.Runtime.AssetsRoot;
-				FileSystem::Path scenPath = FileSystem::OpenFileDialog(options);
+				FileDialog::Options option{};
+				option.filters = { FileDialog::FileFilter{ L"Boon Scene", L"*.scene" } };
+				option.title = L"Save Scene";
+				auto pathResult = FileDialog::OpenFileBlocking(option);
 
-				if (!scenPath.empty())
+				if (pathResult.Succeeded())
 				{
 					SceneSerializer serializer(*m_pSelectedScene);
-					serializer.Serialize(scenPath);
+					serializer.Serialize(pathResult.FirstPath());
 				}
 			}
 		}
@@ -368,20 +368,19 @@ void EditorState::RenderMenuBar()
 		{
 			if (m_PlayState != EditorPlayState::Play)
 			{
-				FileSystem::OpenDialogOptions options{};
-				options.filters = { FileSystem::FileFilter{ L"Boon Scene", L"*.scene" } };
-				options.title = L"Open Scene";
-				options.initialPath = m_Context.m_CurrentProject.Runtime.AssetsRoot;
-				FileSystem::Path scenPath = FileSystem::OpenFileDialog(options);
+				FileDialog::Options option{};
+				option.filters = { FileDialog::FileFilter{ L"Boon Scene", L"*.scene" } };
+				option.title = L"Open Scene";
+				auto pathResult = FileDialog::OpenFileBlocking(option);
 
-				if (!scenPath.empty())
+				if (pathResult.Succeeded())
 				{
 					SceneManager& sceneManager = *ctx.Scenes;
 					m_SceneContext.Set(&sceneManager.CreateScene("New Scene"));
 					m_pSelectedScene = m_SceneContext.Get();
 
 					SceneSerializer serializer(*m_SceneContext.Get());
-					serializer.Deserialize(scenPath);
+					serializer.Deserialize(pathResult.FirstPath());
 
 					sceneManager.SetActiveScene(m_SceneContext.Get()->GetID(), false);
 				}

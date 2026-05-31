@@ -1,16 +1,9 @@
 #include "Project/ProjectLoader.h"
+#include "Core/FileSystem.h"
 #include "BoonDebug/Logger.h"
 
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-
-#include <windows.h>
-
-#ifndef _WIN32
-    #include <unistd.h>
-#endif
 #include <cstdlib>
+#include <stdexcept>
 
 #include <nlohmann/json.hpp>
 
@@ -18,7 +11,6 @@ using json = nlohmann::json;
 
 namespace Boon
 {
-
     static std::filesystem::path s_exepath{};
 
     void from_json(const json& j, ENetDriverMode& mode)
@@ -36,6 +28,7 @@ namespace Boon
         else
             throw std::runtime_error("Invalid DriverMode: " + value);
     }
+
     void to_json(json& j, const ENetDriverMode& mode)
     {
         switch (mode)
@@ -57,6 +50,7 @@ namespace Boon
         if (j.contains("bResizable"))   j.at("bResizable").get_to(w.bResizable);
         if (j.contains("bBorderless"))  j.at("bBorderless").get_to(w.bBorderless);
     }
+
     void to_json(json& j, const RuntimeConfig::WindowSettings& w)
     {
         j = json{
@@ -74,6 +68,7 @@ namespace Boon
         if (j.contains("bVSync"))   j.at("bVSync").get_to(r.bVSync);
         if (j.contains("Renderer")) j.at("Renderer").get_to(r.Renderer);
     }
+
     void to_json(json& j, const RuntimeConfig::RenderSettings& r)
     {
         j = json{
@@ -86,6 +81,7 @@ namespace Boon
     {
         if (j.contains("DriverMode")) j.at("DriverMode").get_to(n.NetMode);
     }
+
     void to_json(json& j, const NetworkSettings& n)
     {
         j = json{
@@ -95,10 +91,7 @@ namespace Boon
 
     void from_json(const json& j, RuntimeConfig& r)
     {
-        //if (j.contains("ProjectRoot"))       j.at("ProjectRoot").get_to(r.ProjectRoot);
-        if (j.contains("AssetsRoot"))        j.at("AssetsRoot").get_to(r.AssetsRoot);
-        //if (j.contains("EngineContentRoot"))  j.at("EngineContentRoot").get_to(r.EngineContentRoot);
-        //if (j.contains("SavedRoot"))         j.at("SavedRoot").get_to(r.SavedRoot);
+        if (j.contains("AssetsRoot")) j.at("AssetsRoot").get_to(r.AssetsRoot);
 
         if (j.contains("StartupScene")) j.at("StartupScene").get_to(r.StartupScene);
         if (j.contains("GameModule"))   j.at("GameModule").get_to(r.GameModule);
@@ -115,29 +108,26 @@ namespace Boon
         if (j.contains("Network"))
             j.at("Network").get_to(r.Network);
     }
+
     void to_json(json& j, const RuntimeConfig& r)
     {
         j = json{
-            //{ "ProjectRoot",      r.ProjectRoot.string() },
-            { "AssetsRoot",       r.AssetsRoot.string() },
-            // "EngineContentRoot", r.EngineContentRoot.string() },
-            //{ "SavedRoot",        r.SavedRoot.string() },
-            { "StartupScene",     r.StartupScene },
-            { "GameModule",       r.GameModule },
-            { "EnabledModules",   r.EnabledModules },
-            { "Window",           r.Window },
-            { "Render",           r.Render },
-            { "Network",          r.Network }
+            { "AssetsRoot",     r.AssetsRoot.string() },
+            { "StartupScene",   r.StartupScene },
+            { "GameModule",     r.GameModule },
+            { "EnabledModules", r.EnabledModules },
+            { "Window",         r.Window },
+            { "Render",         r.Render },
+            { "Network",        r.Network }
         };
     }
 
     void from_json(const json&, ProjectConfig::EditorConfig&)
     {
-        
     }
+
     void to_json(json&, const ProjectConfig::EditorConfig&)
     {
-       
     }
 
     void from_json(const json& j, ProjectConfig& p)
@@ -151,6 +141,7 @@ namespace Boon
         if (j.contains("Editor"))
             j.at("Editor").get_to(p.Editor);
     }
+
     void to_json(json& j, const ProjectConfig& p)
     {
         j = json{
@@ -161,39 +152,22 @@ namespace Boon
         };
     }
 
-    std::filesystem::path GetExecutablePath()
-    {
-#ifdef _WIN32
-        wchar_t buffer[MAX_PATH];
-        GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-        return std::filesystem::path(buffer);
-#else
-        char buffer[4096];
-        ssize_t count = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
-        if (count <= 0)
-            return {};
-
-        buffer[count] = '\0';
-        return std::filesystem::path(buffer);
-#endif
-    }
-
     static std::filesystem::path GetEnvPath(const char* name)
     {
         const char* value = std::getenv(name);
         if (!value || !*value)
             return {};
 
-        return std::filesystem::path(value);
+        return FileSystem::Normalize(std::filesystem::path(value));
     }
 
     static std::filesystem::path ResolveSdkRoot()
     {
         if (auto sdk = GetEnvPath("BOON_SDK_ROOT"); !sdk.empty())
-            return sdk.lexically_normal();
+            return sdk;
 
         if (auto engine = GetEnvPath("BOON_ENGINE_ROOT"); !engine.empty())
-            return engine.lexically_normal();
+            return engine;
 
         return {};
     }
@@ -201,40 +175,43 @@ namespace Boon
     static std::filesystem::path ResolveInstallRoot()
     {
         if (auto install = GetEnvPath("BOON_INSTALL_ROOT"); !install.empty())
-            return install.lexically_normal();
+            return install;
 
         if (auto engine = GetEnvPath("BOON_ENGINE_ROOT"); !engine.empty())
-            return engine.lexically_normal();
+            return engine;
 
         return {};
     }
 
     static std::filesystem::path ResolveEditorResourcesRoot()
     {
-        const std::filesystem::path exeDir = GetExecutablePath().parent_path();
+        const std::filesystem::path exeDir =
+            FileSystem::ParentPath(FileSystem::ExecutablePath());
 
-        const std::filesystem::path installedEditorAssets = exeDir / "Assets";
-        if (std::filesystem::exists(installedEditorAssets))
-            return installedEditorAssets.lexically_normal();
+        const std::filesystem::path installedEditorAssets =
+            FileSystem::Normalize(exeDir / "Assets");
+
+        if (FileSystem::Exists(installedEditorAssets))
+            return installedEditorAssets;
 
         const std::filesystem::path installRoot = ResolveInstallRoot();
 
         if (!installRoot.empty())
         {
             const std::filesystem::path installEditorAssets =
-                installRoot / "Editor" / "Assets";
+                FileSystem::Normalize(installRoot / "Editor" / "Assets");
 
-            if (std::filesystem::exists(installEditorAssets))
-                return installEditorAssets.lexically_normal();
+            if (FileSystem::Exists(installEditorAssets))
+                return installEditorAssets;
         }
 
         const std::filesystem::path sourceEditorAssets =
-            exeDir / ".." / ".." / ".." / "Editor" / "Assets";
+            FileSystem::Normalize(exeDir / ".." / ".." / ".." / "Editor" / "Assets");
 
-        if (std::filesystem::exists(sourceEditorAssets))
-            return sourceEditorAssets.lexically_normal();
+        if (FileSystem::Exists(sourceEditorAssets))
+            return sourceEditorAssets;
 
-        return installedEditorAssets.lexically_normal();
+        return installedEditorAssets;
     }
 
     static std::filesystem::path ResolveEngineContentRoot()
@@ -242,23 +219,28 @@ namespace Boon
         const std::filesystem::path sdkRoot = ResolveSdkRoot();
 
         if (!sdkRoot.empty())
-            return (sdkRoot / "Boon" / "Assets").lexically_normal();
+            return FileSystem::Normalize(sdkRoot / "Boon" / "Assets");
 
-        const std::filesystem::path exeDir = GetExecutablePath().parent_path();
-        return (exeDir / ".." / ".." / ".." / "Boon" / "Assets").lexically_normal();
+        const std::filesystem::path exeDir =
+            FileSystem::ParentPath(FileSystem::ExecutablePath());
+
+        return FileSystem::Normalize(exeDir / ".." / ".." / ".." / "Boon" / "Assets");
     }
 
     TResult<ProjectConfig> ProjectLoader::LoadFromFile(const std::filesystem::path& projectFilePath)
     {
         TResult<ProjectConfig> result{};
 
-        std::filesystem::path p = projectFilePath.lexically_normal();
+        std::filesystem::path p = FileSystem::Normalize(projectFilePath);
 
         static bool sIsInitialized = false;
         if (!sIsInitialized)
         {
-            s_exepath = GetExecutablePath().parent_path();
-            std::filesystem::current_path(s_exepath);
+            s_exepath = FileSystem::ParentPath(FileSystem::ExecutablePath());
+
+            if (!s_exepath.empty())
+                std::filesystem::current_path(s_exepath);
+
             sIsInitialized = true;
         }
 
@@ -267,28 +249,35 @@ namespace Boon
             ProjectLoadError err;
             err.Code = EProjectLoadErrorCode::InvalidConfig;
             err.Message = "Project file path is empty.";
+
             result.Error = err;
+
             BOON_LOG_ERROR("{}", err.Message);
             return result;
         }
 
-        if (!std::filesystem::exists(p))
+        if (!FileSystem::Exists(p))
         {
             ProjectLoadError err;
             err.Code = EProjectLoadErrorCode::FileNotFound;
             err.Message = "Project file does not exist: " + p.string();
+
             result.Error = err;
+
             BOON_LOG_ERROR("{}", err.Message);
             return result;
         }
 
-        std::string fileText;
-        if (!ReadTextFile(p, fileText))
+        const std::string fileText = FileSystem::ReadText(p);
+
+        if (fileText.empty())
         {
             ProjectLoadError err;
             err.Code = EProjectLoadErrorCode::FileReadFailed;
             err.Message = "Failed to read project file: " + p.string();
+
             result.Error = err;
+
             BOON_LOG_ERROR("{}", err.Message);
             return result;
         }
@@ -302,7 +291,9 @@ namespace Boon
             ProjectLoadError err;
             err.Code = EProjectLoadErrorCode::ParseFailed;
             err.Message = "Failed to parse project file '" + p.string() + "': " + parseError;
+
             result.Error = err;
+
             BOON_LOG_ERROR("{}", err.Message);
             return result;
         }
@@ -314,26 +305,33 @@ namespace Boon
         if (!Validate(config, validationError))
         {
             result.Error = validationError;
+
             BOON_LOG_ERROR("{}", validationError.Message);
             return result;
         }
 
         result.Value = std::move(config);
 
-        std::filesystem::path absolute = std::filesystem::absolute(p.parent_path());
-        std::filesystem::current_path(absolute);
+        const std::filesystem::path absoluteProjectRoot =
+            FileSystem::Absolute(FileSystem::ParentPath(p));
+
+        if (!absoluteProjectRoot.empty())
+            std::filesystem::current_path(absoluteProjectRoot);
 
         return result;
     }
 
     std::filesystem::path GetBinRelativeToExe()
     {
-        auto exe = GetExecutablePath();
+        const std::filesystem::path exe = FileSystem::ExecutablePath();
 
-        auto configDir = exe.parent_path().parent_path();   // Debug/
-        auto binDir = configDir.parent_path();              // bin/
+        const std::filesystem::path configDir =
+            FileSystem::ParentPath(FileSystem::ParentPath(exe));
 
-        return binDir.filename() / configDir.filename();    // "bin/Debug"
+        const std::filesystem::path binDir =
+            FileSystem::ParentPath(configDir);
+
+        return binDir.filename() / configDir.filename();
     }
 
     void ProjectLoader::ApplyDefaults(ProjectConfig& config)
@@ -362,9 +360,9 @@ namespace Boon
         const std::filesystem::path sdkRoot = ResolveSdkRoot();
 
         if (!sdkRoot.empty())
-            config.Runtime.EngineRoot = (sdkRoot / "Boon").lexically_normal();
+            config.Runtime.EngineRoot = FileSystem::Normalize(sdkRoot / "Boon");
         else
-            config.Runtime.EngineRoot = (s_exepath / ".." / ".." / ".." / "Boon").lexically_normal();
+            config.Runtime.EngineRoot = FileSystem::Normalize(s_exepath / ".." / ".." / ".." / "Boon");
 
         config.Runtime.EngineContentRoot = ResolveEngineContentRoot();
         config.Editor.EditorResourcesRoot = ResolveEditorResourcesRoot();
@@ -375,19 +373,15 @@ namespace Boon
         if (location.empty())
             return false;
 
-        const std::filesystem::path filePath = location / (projectConfig.Name + ".bproj");
+        const std::filesystem::path filePath =
+            FileSystem::Normalize(location / (projectConfig.Name + ".bproj"));
 
         try
         {
-            json j = projectConfig;
+            const json j = projectConfig;
+            const std::string text = j.dump(4);
 
-            std::ofstream file(filePath, std::ios::out | std::ios::binary | std::ios::trunc);
-            if (!file.is_open())
-                return false;
-
-            file << j.dump(4);
-
-            if (file.fail())
+            if (!FileSystem::WriteText(filePath, text))
             {
                 BOON_LOG_ERROR("Failed to save project file: {}", filePath.string());
                 return false;
@@ -405,7 +399,9 @@ namespace Boon
 
     void ProjectLoader::ResolvePaths(ProjectConfig& config, const std::filesystem::path& projectFilePath)
     {
-        const std::filesystem::path projectRoot = projectFilePath.parent_path();
+        const std::filesystem::path projectRoot =
+            FileSystem::Normalize(FileSystem::ParentPath(projectFilePath));
+
         config.Runtime.ProjectRoot = projectRoot;
 
         auto ResolveRelativeToProject = [&projectRoot](std::filesystem::path& path)
@@ -416,7 +412,7 @@ namespace Boon
                 if (path.is_relative())
                     path = projectRoot / path;
 
-                path = path.lexically_normal();
+                path = FileSystem::Normalize(path);
             };
 
         ResolveRelativeToProject(config.Runtime.AssetsRoot);
@@ -472,18 +468,8 @@ namespace Boon
 
     bool ProjectLoader::ReadTextFile(const std::filesystem::path& path, std::string& outText)
     {
-        std::ifstream file(path, std::ios::in | std::ios::binary);
-        if (!file.is_open())
-            return false;
-
-        std::ostringstream buffer;
-        buffer << file.rdbuf();
-
-        if (file.fail() && !file.eof())
-            return false;
-
-        outText = buffer.str();
-        return true;
+        outText = FileSystem::ReadText(path);
+        return !outText.empty();
     }
 
     bool ProjectLoader::DeserializeProjectConfig(

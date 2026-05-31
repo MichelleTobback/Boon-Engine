@@ -8,6 +8,8 @@
 #include "Asset/PrefabAsset.h"
 #include "Asset/MaterialAsset.h"
 
+#include "Core/FileSystem.h"
+
 namespace Boon
 {
     AssetLibrary::AssetLibrary()
@@ -71,7 +73,8 @@ namespace Boon
         if (root.empty())
             return;
 
-        std::filesystem::path normalized = root.lexically_normal();
+        const std::filesystem::path normalized =
+            FileSystem::Normalize(root);
 
         m_RuntimeAssetRoots.push_back(normalized);
         m_Sources.push_back(std::make_unique<FolderAssetSource>(normalized));
@@ -112,16 +115,22 @@ namespace Boon
 
             for (const auto& root : m_RuntimeAssetRoots)
             {
-                const std::filesystem::path candidate = (root / manifestFile).lexically_normal();
-                if (std::filesystem::exists(candidate))
+                const std::filesystem::path candidate =
+                    FileSystem::Normalize(root / manifestFile);
+
+                if (FileSystem::Exists(candidate))
                 {
                     resolvedPath = candidate;
                     break;
                 }
             }
         }
+        else
+        {
+            resolvedPath = FileSystem::Normalize(resolvedPath);
+        }
 
-        if (resolvedPath.empty() || !std::filesystem::exists(resolvedPath))
+        if (resolvedPath.empty() || !FileSystem::Exists(resolvedPath))
             return false;
 
         if (!m_Manifest.LoadFromFile(resolvedPath))
@@ -134,6 +143,7 @@ namespace Boon
             meta.type = entry.type;
             meta.sourcePath = entry.logicalPath;
             meta.runtimePath = entry.runtimePath;
+
             m_Registry.Add(meta);
         }
 
@@ -150,16 +160,22 @@ namespace Boon
 
             for (const auto& root : m_RuntimeAssetRoots)
             {
-                const std::filesystem::path candidate = (root / packFile).lexically_normal();
-                if (std::filesystem::exists(candidate))
+                const std::filesystem::path candidate =
+                    FileSystem::Normalize(root / packFile);
+
+                if (FileSystem::Exists(candidate))
                 {
                     resolvedPath = candidate;
                     break;
                 }
             }
         }
+        else
+        {
+            resolvedPath = FileSystem::Normalize(resolvedPath);
+        }
 
-        if (resolvedPath.empty() || !std::filesystem::exists(resolvedPath))
+        if (resolvedPath.empty() || !FileSystem::Exists(resolvedPath))
             return false;
 
         auto reader = std::make_unique<AssetPackReader>();
@@ -176,6 +192,7 @@ namespace Boon
             entry.type = packedEntry.type;
             entry.logicalPath = packedEntry.runtimePath;
             entry.runtimePath = packedEntry.runtimePath;
+
             RegisterManifestEntry(entry);
         }
 
@@ -229,6 +246,7 @@ namespace Boon
         meta.type = entry.type;
         meta.sourcePath = entry.logicalPath;
         meta.runtimePath = entry.runtimePath;
+
         m_Registry.Add(meta);
     }
 
@@ -249,12 +267,19 @@ namespace Boon
             return {};
 
         if (runtimePath.is_absolute())
-            return std::filesystem::exists(runtimePath) ? runtimePath.lexically_normal() : std::filesystem::path{};
+        {
+            const std::filesystem::path normalized =
+                FileSystem::Normalize(runtimePath);
+
+            return FileSystem::Exists(normalized) ? normalized : std::filesystem::path{};
+        }
 
         for (const auto& root : m_RuntimeAssetRoots)
         {
-            const std::filesystem::path candidate = (root / runtimePath).lexically_normal();
-            if (std::filesystem::exists(candidate))
+            const std::filesystem::path candidate =
+                FileSystem::Normalize(root / runtimePath);
+
+            if (FileSystem::Exists(candidate))
                 return candidate;
         }
 
@@ -272,7 +297,6 @@ namespace Boon
         if (const AssetManifestEntry* entry = m_Manifest.GetByRuntimePath(logicalOrRuntimePath))
             return entry;
 
-        // Editor/dev safety net. The editor callback may import the source asset and register a manifest entry.
         if (m_MissingAssetCallback && m_MissingAssetCallback(logicalOrRuntimePath))
         {
             if (const AssetManifestEntry* entry = m_Manifest.GetByLogicalPath(logicalOrRuntimePath))
@@ -282,14 +306,16 @@ namespace Boon
                 return entry;
         }
 
-        // Direct .basset loading fallback for loose runtime assets without a manifest.
         if (logicalOrRuntimePath.extension() == ".basset")
         {
-            std::filesystem::path resolved = ResolveRuntimePathOnDisk(logicalOrRuntimePath);
+            const std::filesystem::path resolved =
+                ResolveRuntimePathOnDisk(logicalOrRuntimePath);
+
             if (!resolved.empty())
             {
                 AssetMeta meta{};
                 Buffer payload{};
+
                 for (auto& source : m_Sources)
                 {
                     if (source->Read(logicalOrRuntimePath, payload, meta) && meta.IsValid())
@@ -323,69 +349,67 @@ namespace Boon
             return nullptr;
 
         auto loadFromSourcePayload = [&](Buffer& payload, AssetMeta& meta) -> Asset*
-        {
-            if (meta.type != expectedType)
-                return nullptr;
+            {
+                if (meta.type != expectedType)
+                    return nullptr;
 
-            if (meta.uuid.IsValid() && meta.uuid != entry.uuid)
-                return nullptr;
+                if (meta.uuid.IsValid() && meta.uuid != entry.uuid)
+                    return nullptr;
 
-            meta.uuid = entry.uuid;
-            meta.type = entry.type;
-            meta.sourcePath = entry.logicalPath;
-            meta.runtimePath = entry.runtimePath;
+                meta.uuid = entry.uuid;
+                meta.type = entry.type;
+                meta.sourcePath = entry.logicalPath;
+                meta.runtimePath = entry.runtimePath;
 
-            std::unique_ptr<Asset> loaded = loader->Load(payload, meta);
-            if (!loaded)
-                return nullptr;
+                std::unique_ptr<Asset> loaded = loader->Load(payload, meta);
+                if (!loaded)
+                    return nullptr;
 
-            Asset* raw = m_Cache.StoreUntyped(std::move(loaded));
-            m_Registry.Add(meta);
-            return raw;
-        };
+                Asset* raw = m_Cache.StoreUntyped(std::move(loaded));
+                m_Registry.Add(meta);
+
+                return raw;
+            };
 
         auto tryReadFromSources = [&]() -> Asset*
-        {
-            Buffer payload{};
-            AssetMeta meta{};
-
-            for (auto& source : m_Sources)
             {
-                payload.Clear();
-                meta = {};
+                Buffer payload{};
+                AssetMeta meta{};
 
-                if (!source->Read(entry.runtimePath, payload, meta))
-                    continue;
+                for (auto& source : m_Sources)
+                {
+                    payload.Clear();
+                    meta = {};
 
-                if (Asset* loaded = loadFromSourcePayload(payload, meta))
-                    return loaded;
+                    if (!source->Read(entry.runtimePath, payload, meta))
+                        continue;
+
+                    if (Asset* loaded = loadFromSourcePayload(payload, meta))
+                        return loaded;
+
+                    return nullptr;
+                }
+
+                for (auto& source : m_Sources)
+                {
+                    payload.Clear();
+                    meta = {};
+
+                    if (!source->Read(entry.uuid, payload, meta))
+                        continue;
+
+                    if (Asset* loaded = loadFromSourcePayload(payload, meta))
+                        return loaded;
+
+                    return nullptr;
+                }
 
                 return nullptr;
-            }
-
-            // Packs can also be handle-addressed. This is useful when the runtime path is
-            // not present or when loading from a pack-generated manifest entry.
-            for (auto& source : m_Sources)
-            {
-                payload.Clear();
-                meta = {};
-
-                if (!source->Read(entry.uuid, payload, meta))
-                    continue;
-
-                if (Asset* loaded = loadFromSourcePayload(payload, meta))
-                    return loaded;
-
-                return nullptr;
-            }
-
-            return nullptr;
-        };
+            };
 
         if (Asset* loaded = tryReadFromSources())
             return loaded;
 
-        // Editor/dev safety net: generate the missing .basset, then try sources again.
         if (m_MissingAssetCallback && !entry.logicalPath.empty() && m_MissingAssetCallback(entry.logicalPath))
             return tryReadFromSources();
 

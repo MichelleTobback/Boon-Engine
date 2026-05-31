@@ -1,7 +1,7 @@
 ﻿#include "OpenGLApi.h"
 #include "Renderer/VertexInput.h"
 
-#include <glad/glad.h>
+#include "Platform/OpenGL/Common/OpenGLHeaders.h"
 #include <GLFW/glfw3.h>
 
 #include "BoonDebug/Logger.h"

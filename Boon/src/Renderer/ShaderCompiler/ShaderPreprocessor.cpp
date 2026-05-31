@@ -1,6 +1,7 @@
 #include "Renderer/ShaderCompiler/ShaderPreprocessor.h"
 
-#include <fstream>
+#include "Core/FileSystem.h"
+
 #include <sstream>
 
 namespace Boon
@@ -14,21 +15,42 @@ namespace Boon
         return value.substr(first);
     }
 
+    static std::filesystem::path ResolveSourceDirectory(const std::filesystem::path& sourcePath)
+    {
+        if (sourcePath.empty())
+            return {};
+
+        const std::filesystem::path normalizedPath =
+            FileSystem::Normalize(sourcePath);
+
+        if (FileSystem::IsDirectory(normalizedPath))
+            return normalizedPath;
+
+        return FileSystem::ParentPath(normalizedPath);
+    }
+
     std::string ShaderPreprocessor::ResolveIncludes(
         const std::string& source,
         const std::filesystem::path& sourcePath)
     {
-        std::unordered_set<std::filesystem::path> includeStack;
-        return ResolveIncludes(source, sourcePath, includeStack);
+        std::unordered_set<std::string> includeStack;
+
+        const std::filesystem::path sourceDirectory =
+            ResolveSourceDirectory(sourcePath);
+
+        return ResolveIncludes(source, sourceDirectory, includeStack);
     }
 
     std::string ShaderPreprocessor::ResolveIncludes(
         const std::string& source,
         const std::filesystem::path& currentDirectory,
-        std::unordered_set<std::filesystem::path>& includeStack)
+        std::unordered_set<std::string>& includeStack)
     {
         std::istringstream input(source);
         std::ostringstream output;
+
+        const std::filesystem::path normalizedCurrentDirectory =
+            FileSystem::Normalize(currentDirectory);
 
         std::string line;
         while (std::getline(input, line))
@@ -40,30 +62,48 @@ namespace Boon
                 continue;
             }
 
-            const std::filesystem::path includePath = ResolveIncludePath(includePathString, currentDirectory);
-            const std::filesystem::path normalizedPath = std::filesystem::weakly_canonical(includePath);
+            const std::filesystem::path includePath =
+                ResolveIncludePath(includePathString, normalizedCurrentDirectory);
 
-            if (includeStack.contains(normalizedPath))
-            {
-                output << "// Skipped recursive shader include: " << includePathString << '\n';
-                continue;
-            }
+            const std::filesystem::path normalizedPath =
+                FileSystem::Normalize(includePath);
 
-            std::ifstream includeFile(includePath, std::ios::in);
-            if (!includeFile)
+            if (normalizedPath.empty() || !FileSystem::Exists(normalizedPath))
             {
                 output << "// Failed to include shader file: " << includePathString << '\n';
                 continue;
             }
 
-            std::stringstream includeBuffer;
-            includeBuffer << includeFile.rdbuf();
+            const std::string includeKey =
+                FileSystem::ToGenericString(normalizedPath);
 
-            includeStack.insert(normalizedPath);
+            if (includeStack.contains(includeKey))
+            {
+                output << "// Skipped recursive shader include: " << includePathString << '\n';
+                continue;
+            }
+
+            const std::string includeText =
+                FileSystem::ReadText(normalizedPath);
+
+            if (includeText.empty())
+            {
+                output << "// Failed to read shader include: " << includePathString << '\n';
+                continue;
+            }
+
+            includeStack.insert(includeKey);
+
             output << "// Begin include: " << includePathString << '\n';
-            output << ResolveIncludes(includeBuffer.str(), includePath.parent_path(), includeStack);
+
+            output << ResolveIncludes(
+                includeText,
+                FileSystem::ParentPath(normalizedPath),
+                includeStack);
+
             output << "// End include: " << includePathString << '\n';
-            includeStack.erase(normalizedPath);
+
+            includeStack.erase(includeKey);
         }
 
         return output.str();
@@ -91,17 +131,22 @@ namespace Boon
         const std::filesystem::path& includePath,
         const std::filesystem::path& currentDirectory)
     {
-        if (includePath.is_absolute())
-            return includePath;
+        if (includePath.empty())
+            return {};
 
-        const std::filesystem::path localPath = currentDirectory / includePath;
-        if (std::filesystem::exists(localPath))
+        if (includePath.is_absolute())
+            return FileSystem::Normalize(includePath);
+
+        const std::filesystem::path localPath =
+            FileSystem::Normalize(currentDirectory / includePath);
+
+        if (FileSystem::Exists(localPath))
             return localPath;
 
-        // Engine include fallback. From Assets/shaders/Foo.glsl, this resolves
-        // #include "Boon/SpriteBatch.glsl" to Assets/shaders/Boon/SpriteBatch.glsl.
-        const std::filesystem::path engineShaderPath = currentDirectory / "Boon" / includePath.filename();
-        if (std::filesystem::exists(engineShaderPath))
+        const std::filesystem::path engineShaderPath =
+            FileSystem::Normalize(currentDirectory / "Boon" / includePath.filename());
+
+        if (FileSystem::Exists(engineShaderPath))
             return engineShaderPath;
 
         return localPath;

@@ -1,18 +1,15 @@
 #include "Core/DynamicLibrary.h"
 
+#include "Core/FileSystem.h"
+
 #ifdef _WIN32
 #include <Windows.h>
+#else
+#include <dlfcn.h>
 #endif
 
 namespace Boon
 {
-    static std::filesystem::path GetExecutableDirectory()
-    {
-        wchar_t buffer[MAX_PATH];
-        GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-        return std::filesystem::path(buffer).parent_path();
-    }
-
     DynamicLibrary::~DynamicLibrary()
     {
         Unload();
@@ -37,6 +34,7 @@ namespace Boon
 
             other.m_Handle = nullptr;
         }
+
         return *this;
     }
 
@@ -44,16 +42,29 @@ namespace Boon
     {
         Unload();
 
-        std::filesystem::path fullPath = GetExecutableDirectory() / path;
+        std::filesystem::path fullPath = path;
+
+        if (fullPath.is_relative())
+        {
+            fullPath =
+                FileSystem::ParentPath(FileSystem::ExecutablePath()) / fullPath;
+        }
+
+        fullPath = FileSystem::Normalize(fullPath);
+
+        if (!FileSystem::Exists(fullPath))
+            return false;
 
 #ifdef _WIN32
-        m_Handle = static_cast<void*>(LoadLibraryA(fullPath.string().c_str()));
+        m_Handle = static_cast<void*>(
+            LoadLibraryW(fullPath.wstring().c_str())
+            );
+#else
+        m_Handle = dlopen(fullPath.string().c_str(), RTLD_NOW);
+#endif
+
         if (!m_Handle)
             return false;
-#else
-        // Linux/macOS later: dlopen
-        return false;
-#endif
 
         m_Path = fullPath;
         return true;
@@ -66,6 +77,8 @@ namespace Boon
 
 #ifdef _WIN32
         FreeLibrary(static_cast<HMODULE>(m_Handle));
+#else
+        dlclose(m_Handle);
 #endif
 
         m_Handle = nullptr;
@@ -74,13 +87,15 @@ namespace Boon
 
     void* DynamicLibrary::GetSymbol(const char* name) const
     {
-        if (!m_Handle)
+        if (!m_Handle || !name)
             return nullptr;
 
 #ifdef _WIN32
-        return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(m_Handle), name));
+        return reinterpret_cast<void*>(
+            GetProcAddress(static_cast<HMODULE>(m_Handle), name)
+            );
 #else
-        return nullptr;
+        return dlsym(m_Handle, name);
 #endif
     }
 }

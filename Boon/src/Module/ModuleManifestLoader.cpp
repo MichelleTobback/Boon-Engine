@@ -1,8 +1,8 @@
 #include "Module/ModuleManifestLoader.h"
 
-#include <nlohmann/json.hpp>
+#include "Core/FileSystem.h"
 
-#include <fstream>
+#include <nlohmann/json.hpp>
 
 namespace Boon
 {
@@ -34,14 +34,27 @@ namespace Boon
 
     bool ModuleManifestLoader::Load(const std::filesystem::path& path, ModuleManifest& outManifest)
     {
-        std::ifstream in(path);
+        const std::filesystem::path normalizedPath =
+            FileSystem::Normalize(path);
 
-        if (!in.is_open())
+        const std::string text =
+            FileSystem::ReadText(normalizedPath);
+
+        if (text.empty())
             return false;
 
-        json j;
-        in >> j;
+        json j{};
 
+        try
+        {
+            j = json::parse(text);
+        }
+        catch (...)
+        {
+            return false;
+        }
+
+        outManifest = {};
         outManifest.Project = j.value("project", "");
 
         if (j.contains("gameModule"))
