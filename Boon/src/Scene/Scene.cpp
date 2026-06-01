@@ -14,7 +14,7 @@
 using namespace Boon;
 
 Boon::Scene::Scene(const std::string& name, EngineContext* ctx)
-	: m_Name{name}, m_pContext{ctx}
+	: m_Name{ name }, m_pContext{ ctx }
 {
 	m_pECSlifecycle = std::make_unique<ECSLifecycleSystem>(*this);
 }
@@ -107,8 +107,6 @@ void Boon::Scene::Update()
 	if (m_Running)
 	{
 		OnUpdate();
-		LateUpdate();
-		EndUpdate();
 	}
 }
 

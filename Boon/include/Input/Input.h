@@ -1,14 +1,15 @@
 #pragma once
-#include <memory>
-#include <string>
-#include <cstdint>
-#include <unordered_map>
-#include <vector>
 
-#include "Core/IWindowEventCallback.h"
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <string>
+
 #include "KeyCodes.h"
 #include "MouseCodes.h"
 #include "GamepadCodes.h"
+#include "InputTrigger.h"
+#include "Core/IWindowEventCallback.h"
 
 namespace Boon
 {
@@ -23,52 +24,87 @@ namespace Boon
     class Input : public IWindowEventCallback
     {
     public:
+        struct TouchPoint
+        {
+            int ID = -1;
+
+            double X = 0.0;
+            double Y = 0.0;
+
+            double StartX = 0.0;
+            double StartY = 0.0;
+
+            double PreviousX = 0.0;
+            double PreviousY = 0.0;
+
+            double DeltaX = 0.0;
+            double DeltaY = 0.0;
+        };
+
+    public:
         Input();
         ~Input();
 
-        // Per-frame update
-        void Update();
+        Input(const Input&) = delete;
+        Input& operator=(const Input&) = delete;
 
-        // Keyboard
+        void BeginFrame();
+        void Update(float deltaTime);
+
         bool IsKeyPressed(KeyCode key) const;
         bool IsKeyHeld(KeyCode key) const;
         bool IsKeyReleased(KeyCode key) const;
+        bool IsKeyTriggered(KeyCode key, InputTrigger trigger) const;
 
-        // Mouse
         bool IsMousePressed(MouseCode button) const;
         bool IsMouseHeld(MouseCode button) const;
         bool IsMouseReleased(MouseCode button) const;
+        bool IsMouseTriggered(MouseCode button, InputTrigger trigger) const;
 
         double GetMouseX() const;
         double GetMouseY() const;
+        glm::vec2 GetMousePosition() const;
+        glm::vec2 GetMouseDelta() const;
+
         double GetScrollX() const;
         double GetScrollY() const;
+        glm::vec2 GetScrollDelta() const;
 
-        // Actions (key binding system)
         void BindAction(const std::string& action, int key);
         bool IsActionPressed(const std::string& action) const;
         bool IsActionHeld(const std::string& action) const;
 
-        // Controller (multi-device)
         bool IsControllerConnected(int controller) const;
+
         bool IsControllerButtonPressed(int controller, GamepadButtonCode button) const;
         bool IsControllerButtonHeld(int controller, GamepadButtonCode button) const;
         bool IsControllerButtonReleased(int controller, GamepadButtonCode button) const;
-        float GetControllerAxis(int controller, GamepadAxisCode axis) const;
+        bool IsControllerButtonTriggered(int controller, GamepadButtonCode button, InputTrigger trigger) const;
 
-        // Controller tuning (global)
+        float GetControllerAxis(int controller, GamepadAxisCode axis) const;
+        glm::vec2 GetControllerLeftStick(int controller) const;
+        glm::vec2 GetControllerRightStick(int controller) const;
+
         void SetDefaultDeadZone(float deadzone);
         void SetDefaultAxisSensitivity(float sensitivity);
         float GetDefaultDeadZone() const;
         float GetDefaultAxisSensitivity() const;
 
-        // Controller tuning (per-controller)
         void SetControllerDeadZone(int controller, float deadzone);
         void SetControllerAxisSensitivity(int controller, float sensitivity);
         float GetControllerDeadZone(int controller) const;
         float GetControllerAxisSensitivity(int controller) const;
 
-        // GLFW callbacks (called from window)
+        int GetTouchCount() const;
+
+        bool IsTouchPressed(int index = 0) const;
+        bool IsTouchHeld(int index = 0) const;
+        bool IsTouchReleased(int index = 0) const;
+
+        TouchPoint GetTouch(int index = 0) const;
+
+        glm::vec2 GetTouchVirtualJoystick(int index = 0, float radius = 80.0f) const;
+
         virtual void KeyCallback(int key, int action) override;
         virtual void MouseButtonCallback(int button, int action) override;
         virtual void CursorPosCallback(double xpos, double ypos) override;
@@ -76,6 +112,6 @@ namespace Boon
 
     private:
         struct Impl;
-        Impl* m_pImpl;
+        Impl* m_pImpl = nullptr;
     };
 }

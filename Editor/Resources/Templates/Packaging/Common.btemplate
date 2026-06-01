@@ -89,6 +89,8 @@ namespace BoonGenerated
 		GeneratedPackagedState();
 		~GeneratedPackagedState() override;
 
+		virtual void OnRender() override;
+
 	protected:
 		void OnEnter() override;
 		void OnUpdate() override;
@@ -100,7 +102,6 @@ namespace BoonGenerated
 		void BindEvents();
 		void CreateModuleContext(Boon::ModuleContext& module);
 		void LoadStartupScene();
-		void Render();
 
 {{STATE_PRIVATE_DECLARATIONS}}
 
@@ -161,19 +162,7 @@ namespace BoonGenerated
 
 	void GeneratedPackagedState::OnUpdate()
 	{
-		Boon::EngineContext& ctx = GetContext();
-
 {{MODULE_ON_UPDATE}}
-
-		Boon::Time& time = *ctx.Time;
-		Boon::SceneManager& sceneManager = *ctx.Scenes;
-
-		while (time.FixedStep())
-			sceneManager.FixedUpdate();
-
-		sceneManager.Update();
-
-		Render();
 	}
 
 	void GeneratedPackagedState::OnExit()
@@ -289,7 +278,7 @@ namespace BoonGenerated
 		sceneManager.SetActiveScene(scene.GetID(), true);
 	}
 
-	void GeneratedPackagedState::Render()
+	void GeneratedPackagedState::OnRender()
 	{
 		if (m_pRenderer)
 			m_pRenderer->Render();

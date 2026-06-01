@@ -19,6 +19,8 @@ namespace Boon
             OnUpdate();
         }
 
+        virtual void OnRender(){}
+
         void Exit()
         {
             OnExit();

@@ -8,7 +8,7 @@ namespace Boon
     SceneManager::SceneManager(EngineContext* pEngineContext)
         : m_pEngineContext{ pEngineContext }
     {
-        
+
     }
 
     void SceneManager::Shutdown()
@@ -93,13 +93,40 @@ namespace Boon
     {
         for (auto& [id, scene] : m_Scenes)
             scene->Update();
+
+        UpdateSystems();
     }
 
     void SceneManager::FixedUpdate()
     {
-        GetActiveScene().FixedUpdate();
+        FixedUpdateSystems();
 
-        //for (auto& [id, scene] : m_Scenes)
-        //    scene->FixedUpdate();
+        GetActiveScene().FixedUpdate();
+    }
+
+    void SceneManager::EndUpdate()
+    {
+        GetActiveScene().LateUpdate();
+        LateUpdateSystems();
+
+        GetActiveScene().EndUpdate();
+    }
+
+    void SceneManager::UpdateSystems()
+    {
+        for (auto& system : m_Systems)
+            system->OnUpdate(GetActiveScene());
+    }
+
+    void SceneManager::LateUpdateSystems()
+    {
+        for (auto& system : m_Systems)
+            system->OnLateUpdate(GetActiveScene());
+    }
+
+    void SceneManager::FixedUpdateSystems()
+    {
+        for (auto& system : m_Systems)
+            system->OnFixedUpdate(GetActiveScene());
     }
 }

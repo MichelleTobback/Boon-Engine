@@ -95,19 +95,7 @@ void Runtime::RuntimeState::OnEnter()
 
 void Runtime::RuntimeState::OnUpdate()
 {
-	EngineContext& ctx = GetContext();
-
-	Time& time = *ctx.Time;
-	SceneManager& sceneManager = *ctx.Scenes;
-
-	while (time.FixedStep())
-	{
-		sceneManager.FixedUpdate();
-	}
-
-	sceneManager.Update();
-
-	OnRender();
+	
 }
 
 void Runtime::RuntimeState::OnExit()

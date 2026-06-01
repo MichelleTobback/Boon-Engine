@@ -22,6 +22,9 @@
 #include <Reflection/BClass.h>
 #include <Networking/NetRepRegistry.h>
 
+//temp
+#include "Input/InputSystem.h"
+
 Boon::Application* Boon::Application::s_pInstance{ nullptr };
 
 Boon::Application::Application(const RuntimeConfig& desc)
@@ -103,6 +106,8 @@ void Boon::Application::Initialize(std::shared_ptr<AppState>&& pState)
 	m_pAssets->LoadManifest("AssetManifest.json");
 	m_pScenes = std::make_unique<SceneManager>(&m_Context);
 
+	m_pScenes->AddSystem<InputSystem>();
+
 	m_Context.AssetLib = m_pAssets.get();
 	m_Context.Input = m_pInput.get();
 	m_Context.Scenes = m_pScenes.get();
@@ -134,21 +139,39 @@ void Boon::Application::Tick()
 {
 	Time& time{ *m_pTime };
 	time.Step();
-	m_bShouldQuit = m_pWindow->Update();
-	m_pSubsystems->UpdateAll(m_Context);
-	m_pStateMachine->Update();
-	m_pInput->Update();
-	m_pWindow->Present();
-	time.Wait();
-	m_pStateMachine->EndUpdate(m_Context);
 
-#if defined(BOON_PLATFORM_WEB)
-	if (m_ShouldQuit)
+	m_pInput->BeginFrame();
+
+	if (m_pWindow->Update())
 	{
+		m_bShouldQuit = true;
+
+#ifdef __EMSCRIPTEN__
 		emscripten_cancel_main_loop();
 		Shutdown();
-	}
 #endif
+
+		return;
+	}
+
+	m_pInput->Update(time.GetDeltaTime());
+	m_pSubsystems->UpdateAll(m_Context);
+	m_pScenes->Update();
+	m_pStateMachine->Update();
+
+	while (time.FixedStep())
+	{
+		m_pScenes->FixedUpdate();
+
+	}
+	m_pStateMachine->Render();
+
+	m_pWindow->Present();
+
+	time.Wait();
+
+	m_pScenes->EndUpdate();
+	m_pStateMachine->EndUpdate(m_Context);
 }
 
 void Boon::Application::Shutdown()

@@ -6,6 +6,8 @@
 #include <memory>
 #include <string>
 
+#include <Component/IECSSystem.h>
+
 namespace Boon
 {
     using SceneChangedDelegate = Delegate<void(Scene&)>;
@@ -68,11 +70,11 @@ namespace Boon
          * @brief Retrieve a list of pointers to all loaded scenes.
          * @return Vector of loaded Scene pointers.
          */
-        /**
-         * @brief Retrieve a list of pointers to all loaded scenes.
-         *
-         * @return Vector of loaded Scene pointers.
-         */
+         /**
+          * @brief Retrieve a list of pointers to all loaded scenes.
+          *
+          * @return Vector of loaded Scene pointers.
+          */
         std::vector<Scene*> GetLoadedScenes();
 
         /**
@@ -107,6 +109,8 @@ namespace Boon
          */
         void FixedUpdate();
 
+        void EndUpdate();
+
         /**
          * @brief Bind a callback to the scene-changed delegate.
          *
@@ -125,12 +129,54 @@ namespace Boon
          */
         inline void UnbindOnSceneChanged(const SceneChangedDelegate::Handle& handle) { return m_OnSceneChanged.Unbind(handle); }
 
+        template<typename TSystem, typename... Args>
+        TSystem& AddSystem(Args&&... args)
+        {
+            auto system = std::make_unique<TSystem>(std::forward<Args>(args)...);
+            TSystem& ref = *system;
+
+            if (HasActiveScene())
+                system->OnAttach(GetActiveScene());
+            m_Systems.push_back(std::move(system));
+
+            return ref;
+        }
+
+        template<typename TSystem>
+        TSystem& GetSystem()
+        {
+            for (const auto& system : m_Systems)
+            {
+                if (auto* result = dynamic_cast<TSystem*>(system.get()))
+                    return *result;
+            }
+
+            throw std::runtime_error("System not found");
+        }
+
+        template<typename TSystem>
+        const TSystem& GetSystem() const
+        {
+            for (const auto& system : m_Systems)
+            {
+                if (auto* result = dynamic_cast<const TSystem*>(system.get()))
+                    return *result;
+            }
+
+            throw std::runtime_error("System not found");
+        }
+
     private:
+        void UpdateSystems();
+        void LateUpdateSystems();
+        void FixedUpdateSystems();
 
         SceneID m_ActiveScene = UUID::Null;
         std::unordered_map<SceneID, std::unique_ptr<Scene>> m_Scenes;
         SceneChangedDelegate m_OnSceneChanged{};
 
         EngineContext* m_pEngineContext = nullptr;
+
+        std::vector<std::unique_ptr<IECSSystem>> m_Systems;
     };
 }

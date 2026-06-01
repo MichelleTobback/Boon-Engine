@@ -50,3 +50,9 @@ void Boon::AppStateMachine::EndUpdate(EngineContext& ctx)
 		m_pRequestState = nullptr;
 	}
 }
+
+void Boon::AppStateMachine::Render()
+{
+	m_pState->OnRender();
+}
+

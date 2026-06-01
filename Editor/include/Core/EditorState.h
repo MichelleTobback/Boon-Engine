@@ -37,9 +37,9 @@ namespace BoonEditor
 		virtual void OnEnter() override;
 		virtual void OnUpdate() override;
 		virtual void OnExit() override;
+		virtual void OnRender() override;
 
 	private:
-		void OnRender();
 		void RenderMenuBar();
 
 		void OnBeginPlay();

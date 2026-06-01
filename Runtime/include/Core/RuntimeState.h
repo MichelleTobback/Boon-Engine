@@ -28,13 +28,14 @@ namespace Runtime
 		RuntimeState& operator=(const RuntimeState& other) = default;
 		RuntimeState& operator=(RuntimeState&& other) = default;
 
+		virtual void OnRender() override;
+
 	protected:
 		virtual void OnEnter() override;
 		virtual void OnUpdate() override;
 		virtual void OnExit() override;
 
 	private:
-		void OnRender();
 		std::unique_ptr<SceneRenderer> m_pRenderer;
 
 		EventListenerID m_WindowResizeEvent;

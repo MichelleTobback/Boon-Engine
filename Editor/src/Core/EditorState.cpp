@@ -205,22 +205,6 @@ void EditorState::OnUpdate()
 	EngineContext& ctx = GetContext();
 	Boon::DebugRenderer::Get().BeginFrame();
 
-	Time& time = *ctx.Time;
-	SceneManager& sceneManager = *ctx.Scenes;
-
-	switch (m_PlayState)
-	{
-		case EditorPlayState::Play:
-		{
-			while (time.FixedStep())
-			{
-				sceneManager.FixedUpdate();
-			}
-		}
-	}
-
-	sceneManager.Update();
-
 	for (auto& pObject : m_Context.m_Objects)
 	{
 		pObject->Update();
@@ -232,10 +216,6 @@ void EditorState::OnUpdate()
 	{
 		m_Context.GetCommandQueue()->RequestUndo();
 	}
-
-	OnRender();
-
-	m_Context.GetCommandQueue()->Execute();
 }
 
 void EditorState::OnExit()
@@ -418,6 +398,8 @@ void EditorState::OnRender()
 	
 	m_DragDrop.Process();
 	m_PRenderer->EndFrame();
+
+	m_Context.GetCommandQueue()->Execute();
 }
 
 void EditorState::OnBeginPlay()

@@ -23,6 +23,7 @@ namespace Boon
 
 		void Update();
 		void EndUpdate(EngineContext& ctx);
+		void Render();
 
 	private:
 		std::shared_ptr<AppState> m_pState;
