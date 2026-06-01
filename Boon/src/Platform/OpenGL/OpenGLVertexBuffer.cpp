@@ -1,43 +1,56 @@
 #include "OpenGLVertexBuffer.h"
 
-#include <glad/glad.h>
+#include "Platform/OpenGL/Common/OpenGLHeaders.h"
 
 using namespace Boon;
 
-Boon::OpenGLVertexBuffer::OpenGLVertexBuffer(float* vertices, uint32_t size)
+OpenGLVertexBuffer::OpenGLVertexBuffer(float* vertices, uint32_t size)
 {
-	Init(vertices, size);
+    Init(vertices, size);
 }
 
-Boon::OpenGLVertexBuffer::OpenGLVertexBuffer(uint32_t size)
+OpenGLVertexBuffer::OpenGLVertexBuffer(uint32_t size)
 {
-	Init(nullptr, size);
+    Init(nullptr, size);
 }
 
-Boon::OpenGLVertexBuffer::~OpenGLVertexBuffer()
+OpenGLVertexBuffer::~OpenGLVertexBuffer()
 {
-	glDeleteBuffers(1, &m_ID);
+    if (m_ID)
+        glDeleteBuffers(1, &m_ID);
 }
 
-void Boon::OpenGLVertexBuffer::Bind() const
+void OpenGLVertexBuffer::Bind() const
 {
-	glBindBuffer(GL_ARRAY_BUFFER, m_ID);
+    glBindBuffer(GL_ARRAY_BUFFER, m_ID);
 }
 
-void Boon::OpenGLVertexBuffer::Unbind() const
+void OpenGLVertexBuffer::Unbind() const
 {
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-void Boon::OpenGLVertexBuffer::SetData(const void* data, uint32_t size)
+void OpenGLVertexBuffer::SetData(const void* data, uint32_t size)
 {
-	glBindBuffer(GL_ARRAY_BUFFER, m_ID);
-	glBufferSubData(GL_ARRAY_BUFFER, 0, size, data);
+    if (!data || size == 0)
+        return;
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_ID);
+    glBufferSubData(
+        GL_ARRAY_BUFFER,
+        0,
+        static_cast<GLsizeiptr>(size),
+        data);
 }
 
-void Boon::OpenGLVertexBuffer::Init(float* vertices, uint32_t size)
+void OpenGLVertexBuffer::Init(float* vertices, uint32_t size)
 {
-	glCreateBuffers(1, &m_ID);
-	glBindBuffer(GL_ARRAY_BUFFER, m_ID);
-	glBufferData(GL_ARRAY_BUFFER, size, vertices, vertices ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW);
+    glGenBuffers(1, &m_ID);
+    glBindBuffer(GL_ARRAY_BUFFER, m_ID);
+
+    glBufferData(
+        GL_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(size),
+        vertices,
+        vertices ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW);
 }

@@ -1,7 +1,7 @@
 #include "OpenGLShader.h"
 #include "BoonDebug/Logger.h"
 
-#include <glad/glad.h>
+#include <Platform/OpenGL/Common/OpenGLHeaders.h>
 #include <vector>
 #include <string>
 

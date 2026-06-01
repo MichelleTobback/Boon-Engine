@@ -1,56 +1,64 @@
 #include "Renderer/Renderer.h"
-#include "Renderer/RenderAPI.h"
+
+#include "Renderer/RHI/RHIContext.h"
 
 using namespace Boon;
 
-std::unique_ptr<BaseRenderAPI> Boon::Renderer::s_pApi = BaseRenderAPI::Create();
-
-void Boon::Renderer::Init()
+static RHICommandList& Cmd()
 {
-	s_pApi->Init();
+    return RHIContext::GetDevice().GetImmediateCommandList();
 }
 
-void Boon::Renderer::Shutdown()
+void Renderer::Init()
 {
-	s_pApi->Shutdown();
+    RHIContext::Init();
+    RHIContext::GetDevice().Init();
 }
 
-void Boon::Renderer::BeginFrame()
+void Renderer::Shutdown()
 {
-	s_pApi->BeginFrame();
+    if (RHIDevice* device = RHIContext::TryGetDevice())
+        device->Shutdown();
+
+    RHIContext::Shutdown();
 }
 
-void Boon::Renderer::EndFrame()
+void Renderer::BeginFrame()
 {
-	s_pApi->EndFrame();
+    Cmd().BeginFrame();
 }
 
-void Boon::Renderer::SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) 
-{ 
-	s_pApi->SetViewport(x, y, width, height); 
-}
-
-void Boon::Renderer::SetClearColor(const glm::vec4& color) 
-{ 
-	s_pApi->SetClearColor(color); 
-}
-
-void Boon::Renderer::Clear() 
-{ 
-	s_pApi->Clear(); 
-}
-
-void Boon::Renderer::DrawLines(const std::shared_ptr<VertexInput>& vertexInput, uint32_t lineCount)
+void Renderer::EndFrame()
 {
-	s_pApi->DrawLines(vertexInput, lineCount);
+    Cmd().EndFrame();
 }
 
-void Boon::Renderer::DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount) 
-{ 
-	s_pApi->DrawIndexed(vertexInput, indexCount); 
-}
-
-void Boon::Renderer::DrawArrays(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount)
+void Renderer::SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
 {
-	s_pApi->DrawArrays(vertexInput, indexCount);
+    Cmd().SetViewport({ x, y, width, height });
+}
+
+void Renderer::SetClearColor(const glm::vec4& color)
+{
+    Cmd().SetClearColor(color);
+}
+
+void Renderer::Clear()
+{
+    Cmd().Clear();
+}
+
+void Renderer::DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount)
+{
+    Cmd().DrawIndexed(vertexInput, indexCount);
+}
+
+void Renderer::DrawArrays(const std::shared_ptr<VertexInput>& vertexInput, uint32_t vertexCount)
+{
+    Cmd().DrawArrays(vertexInput, vertexCount);
+}
+
+void Renderer::DrawLines(const std::shared_ptr<VertexInput>& vertexInput, uint32_t lineCount)
+{
+    Cmd().DrawLines(vertexInput, lineCount);
 }

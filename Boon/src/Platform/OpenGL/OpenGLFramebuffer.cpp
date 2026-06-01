@@ -1,223 +1,379 @@
 #include "OpenGLFramebuffer.h"
 
-#include <glad/glad.h>
+#include "Platform/OpenGL/Common/OpenGLHeaders.h"
+
+#include <algorithm>
+#include <array>
 
 using namespace Boon;
 
-static const uint32_t s_MaxFramebufferSize = 8192;
+static constexpr uint32_t s_MaxFramebufferSize = 8192;
 
-namespace Utils 
+namespace Utils
 {
-	static GLenum TextureTarget(bool multisampled)
-	{
-		return multisampled ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
-	}
+    static bool IsDepthFormat(FramebufferTextureFormat format)
+    {
+        return format == FramebufferTextureFormat::DEPTH24STENCIL8;
+    }
 
-	static void CreateTextures(bool multisampled, uint32_t* outID, uint32_t count)
-	{
-		glCreateTextures(TextureTarget(multisampled), count, outID);
-	}
+    static GLenum TextureTarget(bool multisampled)
+    {
+#if defined(BOON_PLATFORM_WEB)
+        return GL_TEXTURE_2D;
+#else
+        return multisampled ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+#endif
+    }
 
-	static void BindTexture(bool multisampled, uint32_t id)
-	{
-		glBindTexture(TextureTarget(multisampled), id);
-	}
+    static void CreateTexture(uint32_t* outID)
+    {
+        glGenTextures(1, outID);
+    }
 
-	static void AttachColorTexture(uint32_t id, int samples, GLenum internalFormat, GLenum format, uint32_t width, uint32_t height, int index)
-	{
-		bool multisampled = samples > 1;
-		if (multisampled)
-		{
-			glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, internalFormat, width, height, GL_FALSE);
-		}
-		else
-		{
-			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format, GL_UNSIGNED_BYTE, nullptr);
+    static void BindTexture(bool multisampled, uint32_t id)
+    {
+        glBindTexture(TextureTarget(multisampled), id);
+    }
 
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		}
+    static void SetDefaultTextureParameters()
+    {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + index, TextureTarget(multisampled), id, 0);
-	}
+#if !defined(BOON_PLATFORM_WEB)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+#endif
+    }
 
-	static void AttachDepthTexture(uint32_t id, int samples, GLenum format, GLenum attachmentType, uint32_t width, uint32_t height)
-	{
-		bool multisampled = samples > 1;
-		if (multisampled)
-		{
-			glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, format, width, height, GL_FALSE);
-		}
-		else
-		{
-			glTexStorage2D(GL_TEXTURE_2D, 1, format, width, height);
+    static void AttachColorTexture(
+        uint32_t id,
+        int samples,
+        GLenum internalFormat,
+        GLenum format,
+        GLenum type,
+        uint32_t width,
+        uint32_t height,
+        int index)
+    {
+        const bool multisampled = samples > 1;
 
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		}
+        BindTexture(multisampled, id);
 
-		glFramebufferTexture2D(GL_FRAMEBUFFER, attachmentType, TextureTarget(multisampled), id, 0);
-	}
+#if !defined(BOON_PLATFORM_WEB)
+        if (multisampled)
+        {
+            glTexImage2DMultisample(
+                GL_TEXTURE_2D_MULTISAMPLE,
+                samples,
+                internalFormat,
+                static_cast<GLsizei>(width),
+                static_cast<GLsizei>(height),
+                GL_FALSE);
+        }
+        else
+#endif
+        {
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                static_cast<GLint>(internalFormat),
+                static_cast<GLsizei>(width),
+                static_cast<GLsizei>(height),
+                0,
+                format,
+                type,
+                nullptr);
 
-	static bool IsDepthFormat(FramebufferTextureFormat format)
-	{
-		switch (format)
-		{
-		case FramebufferTextureFormat::DEPTH24STENCIL8:  return true;
-		}
+            SetDefaultTextureParameters();
+        }
 
-		return false;
-	}
+        glFramebufferTexture2D(
+            GL_FRAMEBUFFER,
+            GL_COLOR_ATTACHMENT0 + index,
+            TextureTarget(multisampled),
+            id,
+            0);
+    }
 
-	static GLenum FBTextureFormatToGL(FramebufferTextureFormat format)
-	{
-		switch (format)
-		{
-		case FramebufferTextureFormat::RGBA8:       return GL_RGBA8;
-		case FramebufferTextureFormat::RED_INTEGER: return GL_RED_INTEGER;
-		}
-		return 0;
-	}
+    static void AttachDepthTexture(
+        uint32_t id,
+        int samples,
+        GLenum internalFormat,
+        GLenum attachmentType,
+        uint32_t width,
+        uint32_t height)
+    {
+        const bool multisampled = samples > 1;
+
+        BindTexture(multisampled, id);
+
+#if !defined(BOON_PLATFORM_WEB)
+        if (multisampled)
+        {
+            glTexImage2DMultisample(
+                GL_TEXTURE_2D_MULTISAMPLE,
+                samples,
+                internalFormat,
+                static_cast<GLsizei>(width),
+                static_cast<GLsizei>(height),
+                GL_FALSE);
+        }
+        else
+#endif
+        {
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                static_cast<GLint>(internalFormat),
+                static_cast<GLsizei>(width),
+                static_cast<GLsizei>(height),
+                0,
+                GL_DEPTH_STENCIL,
+                GL_UNSIGNED_INT_24_8,
+                nullptr);
+
+            SetDefaultTextureParameters();
+        }
+
+        glFramebufferTexture2D(
+            GL_FRAMEBUFFER,
+            attachmentType,
+            TextureTarget(multisampled),
+            id,
+            0);
+    }
+
+    static GLenum ColorFormatInternal(FramebufferTextureFormat format)
+    {
+        switch (format)
+        {
+        case FramebufferTextureFormat::RGBA8:       return GL_RGBA8;
+        case FramebufferTextureFormat::RED_INTEGER: return GL_R32I;
+        default:                                    return GL_NONE;
+        }
+    }
+
+    static GLenum ColorFormatExternal(FramebufferTextureFormat format)
+    {
+        switch (format)
+        {
+        case FramebufferTextureFormat::RGBA8:       return GL_RGBA;
+        case FramebufferTextureFormat::RED_INTEGER: return GL_RED_INTEGER;
+        default:                                    return GL_NONE;
+        }
+    }
+
+    static GLenum ColorFormatType(FramebufferTextureFormat format)
+    {
+        switch (format)
+        {
+        case FramebufferTextureFormat::RGBA8:       return GL_UNSIGNED_BYTE;
+        case FramebufferTextureFormat::RED_INTEGER: return GL_INT;
+        default:                                    return GL_UNSIGNED_BYTE;
+        }
+    }
 }
 
-Boon::OpenGLFramebuffer::OpenGLFramebuffer(const FramebufferDescriptor& desc)
-	: m_Desc(desc)
+OpenGLFramebuffer::OpenGLFramebuffer(const FramebufferDescriptor& desc)
+    : m_Desc(desc)
 {
-	for (auto spec : m_Desc.Attachments.Attachments)
-	{
-		if (!Utils::IsDepthFormat(spec.TextureFormat))
-			m_ColorAttachmentDescriptors.emplace_back(spec);
-		else
-			m_DepthAttachmentDescriptor = spec;
-	}
+    for (const auto& spec : m_Desc.Attachments.Attachments)
+    {
+        if (Utils::IsDepthFormat(spec.TextureFormat))
+            m_DepthAttachmentDescriptor = spec;
+        else
+            m_ColorAttachmentDescriptors.emplace_back(spec);
+    }
 
-	Invalidate();
+    Invalidate();
 }
 
-Boon::OpenGLFramebuffer::~OpenGLFramebuffer()
+OpenGLFramebuffer::~OpenGLFramebuffer()
 {
-	glDeleteFramebuffers(1, &m_ID);
-	glDeleteTextures((GLsizei)m_ColorAttachments.size(), m_ColorAttachments.data());
-	glDeleteTextures(1, &m_DepthAttachment);
+    if (m_ID)
+        glDeleteFramebuffers(1, &m_ID);
+
+    if (!m_ColorAttachments.empty())
+        glDeleteTextures(static_cast<GLsizei>(m_ColorAttachments.size()), m_ColorAttachments.data());
+
+    if (m_DepthAttachment)
+        glDeleteTextures(1, &m_DepthAttachment);
 }
 
-void Boon::OpenGLFramebuffer::Invalidate()
+void OpenGLFramebuffer::Invalidate()
 {
-	if (m_ID)
-	{
-		glDeleteFramebuffers(1, &m_ID);
-		glDeleteTextures((GLsizei)m_ColorAttachments.size(), m_ColorAttachments.data());
-		glDeleteTextures(1, &m_DepthAttachment);
+    if (m_ID)
+    {
+        glDeleteFramebuffers(1, &m_ID);
+        m_ID = 0;
+    }
 
-		m_ColorAttachments.clear();
-		m_DepthAttachment = 0;
-	}
+    if (!m_ColorAttachments.empty())
+    {
+        glDeleteTextures(static_cast<GLsizei>(m_ColorAttachments.size()), m_ColorAttachments.data());
+        m_ColorAttachments.clear();
+    }
 
-	glCreateFramebuffers(1, &m_ID);
-	glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
+    if (m_DepthAttachment)
+    {
+        glDeleteTextures(1, &m_DepthAttachment);
+        m_DepthAttachment = 0;
+    }
 
-	bool multisample = m_Desc.Samples > 1;
+#if defined(BOON_PLATFORM_WEB)
+    m_Desc.Samples = 1;
+#endif
 
-	// Attachments
-	if (m_ColorAttachmentDescriptors.size())
-	{
-		m_ColorAttachments.resize(m_ColorAttachmentDescriptors.size());
-		Utils::CreateTextures(multisample, m_ColorAttachments.data(), static_cast<uint32_t>(m_ColorAttachments.size()));
+    glGenFramebuffers(1, &m_ID);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
 
-		for (size_t i = 0; i < m_ColorAttachments.size(); i++)
-		{
-			Utils::BindTexture(multisample, m_ColorAttachments[i]);
-			switch (m_ColorAttachmentDescriptors[i].TextureFormat)
-			{
-			case FramebufferTextureFormat::RGBA8:
-				Utils::AttachColorTexture(m_ColorAttachments[i], m_Desc.Samples, GL_RGBA8, GL_RGBA, m_Desc.Width, m_Desc.Height, static_cast<int>(i));
-				break;
-			case FramebufferTextureFormat::RED_INTEGER:
-				Utils::AttachColorTexture(m_ColorAttachments[i], m_Desc.Samples, GL_R32I, GL_RED_INTEGER, m_Desc.Width, m_Desc.Height, static_cast<int>(i));
-				break;
-			}
-		}
-	}
+    const bool multisample = m_Desc.Samples > 1;
 
-	if (m_DepthAttachmentDescriptor.TextureFormat != FramebufferTextureFormat::None)
-	{
-		Utils::CreateTextures(multisample, &m_DepthAttachment, 1);
-		Utils::BindTexture(multisample, m_DepthAttachment);
-		switch (m_DepthAttachmentDescriptor.TextureFormat)
-		{
-		case FramebufferTextureFormat::DEPTH24STENCIL8:
-			Utils::AttachDepthTexture(m_DepthAttachment, m_Desc.Samples, GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT, m_Desc.Width, m_Desc.Height);
-			break;
-		}
-	}
+    if (!m_ColorAttachmentDescriptors.empty())
+    {
+        m_ColorAttachments.resize(m_ColorAttachmentDescriptors.size());
 
-	if (m_ColorAttachments.size() > 1)
-	{
-		GLenum buffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
-		glDrawBuffers((GLsizei)m_ColorAttachments.size(), buffers);
-	}
-	else if (m_ColorAttachments.empty())
-	{
-		// Only depth-pass
-		glDrawBuffer(GL_NONE);
-	}
+        for (size_t i = 0; i < m_ColorAttachments.size(); ++i)
+        {
+            Utils::CreateTexture(&m_ColorAttachments[i]);
 
+            const auto format = m_ColorAttachmentDescriptors[i].TextureFormat;
 
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            Utils::AttachColorTexture(
+                m_ColorAttachments[i],
+                static_cast<int>(m_Desc.Samples),
+                Utils::ColorFormatInternal(format),
+                Utils::ColorFormatExternal(format),
+                Utils::ColorFormatType(format),
+                m_Desc.Width,
+                m_Desc.Height,
+                static_cast<int>(i));
+        }
+    }
+
+    if (m_DepthAttachmentDescriptor.TextureFormat != FramebufferTextureFormat::None)
+    {
+        Utils::CreateTexture(&m_DepthAttachment);
+
+        switch (m_DepthAttachmentDescriptor.TextureFormat)
+        {
+        case FramebufferTextureFormat::DEPTH24STENCIL8:
+            Utils::AttachDepthTexture(
+                m_DepthAttachment,
+                static_cast<int>(m_Desc.Samples),
+                GL_DEPTH24_STENCIL8,
+                GL_DEPTH_STENCIL_ATTACHMENT,
+                m_Desc.Width,
+                m_Desc.Height);
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    if (m_ColorAttachments.size() > 1)
+    {
+        std::array<GLenum, 4> buffers =
+        {
+            GL_COLOR_ATTACHMENT0,
+            GL_COLOR_ATTACHMENT1,
+            GL_COLOR_ATTACHMENT2,
+            GL_COLOR_ATTACHMENT3
+        };
+
+        glDrawBuffers(
+            static_cast<GLsizei>(m_ColorAttachments.size()),
+            buffers.data());
+    }
+    else if (m_ColorAttachments.empty())
+    {
+#if !defined(BOON_PLATFORM_WEB)
+        glDrawBuffer(GL_NONE);
+#endif
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void Boon::OpenGLFramebuffer::Bind()
+void OpenGLFramebuffer::Bind()
 {
-	glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
-	glViewport(0, 0, m_Desc.Width, m_Desc.Height);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
+    glViewport(0, 0, static_cast<GLsizei>(m_Desc.Width), static_cast<GLsizei>(m_Desc.Height));
 }
 
-void Boon::OpenGLFramebuffer::Unbind()
+void OpenGLFramebuffer::Unbind()
 {
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-	if (m_Desc.SwapChainTarget)
-	{
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
-		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); // backbuffer
-		glBlitFramebuffer(0, 0, m_Desc.Width, m_Desc.Height, 0, 0, m_Desc.Width, m_Desc.Height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-	}
+#if !defined(BOON_PLATFORM_WEB)
+    if (m_Desc.SwapChainTarget)
+    {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+
+        glBlitFramebuffer(
+            0,
+            0,
+            static_cast<GLint>(m_Desc.Width),
+            static_cast<GLint>(m_Desc.Height),
+            0,
+            0,
+            static_cast<GLint>(m_Desc.Width),
+            static_cast<GLint>(m_Desc.Height),
+            GL_COLOR_BUFFER_BIT,
+            GL_NEAREST);
+    }
+#endif
 }
 
-void Boon::OpenGLFramebuffer::Resize(uint32_t width, uint32_t height)
+void OpenGLFramebuffer::Resize(uint32_t width, uint32_t height)
 {
-	// Avoid recreating FBO with zero size
-	if (width == 0 || height == 0)
-		return;
+    if (width == 0 || height == 0)
+        return;
 
-	m_Desc.Width = std::min(width, s_MaxFramebufferSize);
-	m_Desc.Height = std::min(height, s_MaxFramebufferSize);
+    m_Desc.Width = std::min(width, s_MaxFramebufferSize);
+    m_Desc.Height = std::min(height, s_MaxFramebufferSize);
 
-	Invalidate();
+    Invalidate();
 }
 
-int Boon::OpenGLFramebuffer::ReadPixel(uint32_t attachmentIndex, int x, int y)
+int OpenGLFramebuffer::ReadPixel(uint32_t attachmentIndex, int x, int y)
 {
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
+    if (attachmentIndex >= m_ColorAttachments.size())
+        return 0;
 
-	glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
-	int pixelData;
-	glReadPixels(x, y, 1, 1, GL_RED_INTEGER, GL_INT, &pixelData);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
 
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+#if !defined(BOON_PLATFORM_WEB)
+    glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
+#endif
 
-	return pixelData;
+    int pixelData = 0;
+    glReadPixels(x, y, 1, 1, GL_RED_INTEGER, GL_INT, &pixelData);
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+    return pixelData;
 }
 
-void Boon::OpenGLFramebuffer::ClearAttachment(uint32_t attachmentIndex, int value)
+void OpenGLFramebuffer::ClearAttachment(uint32_t attachmentIndex, int value)
 {
-	auto& spec = m_ColorAttachmentDescriptors[attachmentIndex];
-	glClearTexImage(m_ColorAttachments[attachmentIndex], 0,
-		Utils::FBTextureFormatToGL(spec.TextureFormat), GL_INT, &value);
+    if (attachmentIndex >= m_ColorAttachments.size())
+        return;
+
+    const auto& spec = m_ColorAttachmentDescriptors[attachmentIndex];
+
+#if defined(BOON_PLATFORM_WEB)
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
+
+    const GLint clearValue[4] = { value, 0, 0, 0 };
+    glClearBufferiv(GL_COLOR, static_cast<GLint>(attachmentIndex), clearValue);
+#else
+    const GLenum format = Utils::ColorFormatExternal(spec.TextureFormat);
+
+    glClearTexImage(m_ColorAttachments[attachmentIndex], 0, format, GL_INT, &value);
+#endif
 }

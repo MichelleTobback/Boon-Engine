@@ -1,6 +1,6 @@
 #include "Renderer/Texture.h"
 
-#include <glad/glad.h>
+#include <Platform/OpenGL/Common/OpenGLHeaders.h>
 
 namespace Boon 
 {

@@ -6,7 +6,6 @@
 namespace Boon
 {
 	class VertexInput;
-	class BaseRenderAPI;
 	class Renderer final
 	{
 	public:
@@ -71,6 +70,5 @@ namespace Boon
 
 	private:
 		Renderer() = delete;
-		static std::unique_ptr<BaseRenderAPI> s_pApi;
 	};
 }
