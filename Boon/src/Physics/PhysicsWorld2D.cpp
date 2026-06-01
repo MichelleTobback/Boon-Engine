@@ -55,110 +55,109 @@ void PhysicsWorld2D::Step(Scene* pScene)
 	if (!b2World_IsValid(m_PhysicsWorldId))
 		return;
 
-	pScene->ForeachGameObjectWith<Rigidbody2D, TransformComponent>(
-		[this](GameObject obj)
+	auto view = pScene->GetAllGameObjectsWith<Rigidbody2D, TransformComponent>();
+	for (auto id : view)
+	{
+		GameObject obj = GameObject(id, pScene);
+		auto& rb = obj.GetComponent<Rigidbody2D>();
+		auto& transform = obj.GetTransform();
+
+		auto* runtime = GetRuntime(id);
+		if (!runtime || !b2Body_IsValid(runtime->Body))
 		{
-			auto id = (GameObjectID)obj;
-			auto& rb = obj.GetComponent<Rigidbody2D>();
-			auto& transform = obj.GetTransform();
+			SpawnRigidbody(&obj);
+			runtime = GetRuntime(id);
+			if (!runtime) return;
+		}
 
-			auto* runtime = GetRuntime(id);
-			if (!runtime || !b2Body_IsValid(runtime->Body))
-			{
-				SpawnRigidbody(&obj);
-				runtime = GetRuntime(id);
-				if (!runtime) return;
-			}
+		b2BodyId body = runtime->Body;
 
-			b2BodyId body = runtime->Body;
+		if (rb.HasPendingSetTransform)
+		{
+			b2Body_SetTransform(
+				body,
+				{ rb.PendingSetPosition.x, rb.PendingSetPosition.y },
+				b2MakeRot(glm::radians(rb.PendingSetRotation))
+			);
+			rb.HasPendingSetTransform = false;
+		}
 
-			if (rb.HasPendingSetTransform)
-			{
-				b2Body_SetTransform(
-					body,
-					{ rb.PendingSetPosition.x, rb.PendingSetPosition.y },
-					b2MakeRot(glm::radians(rb.PendingSetRotation))
-				);
-				rb.HasPendingSetTransform = false;
-			}
+		if (rb.HasPendingSetVelocity)
+		{
+			b2Body_SetLinearVelocity(body, { rb.PendingSetVelocity.x, rb.PendingSetVelocity.y });
+			rb.HasPendingSetVelocity = false;
+		}
 
-			if (rb.HasPendingSetVelocity)
-			{
-				b2Body_SetLinearVelocity(body, { rb.PendingSetVelocity.x, rb.PendingSetVelocity.y });
-				rb.HasPendingSetVelocity = false;
-			}
+		if (rb.HasPendingSetAngularVelocity)
+		{
+			b2Body_SetAngularVelocity(body, rb.PendingSetAngularVelocity);
+			rb.HasPendingSetAngularVelocity = false;
+		}
 
-			if (rb.HasPendingSetAngularVelocity)
-			{
-				b2Body_SetAngularVelocity(body, rb.PendingSetAngularVelocity);
-				rb.HasPendingSetAngularVelocity = false;
-			}
+		if (rb.PendingForce != glm::vec2(0.0f))
+		{
+			b2Body_ApplyForceToCenter(body, { rb.PendingForce.x, rb.PendingForce.y }, rb.WakeRequested);
+			rb.PendingForce = {};
+		}
 
-			if (rb.PendingForce != glm::vec2(0.0f))
-			{
-				b2Body_ApplyForceToCenter(body, { rb.PendingForce.x, rb.PendingForce.y }, rb.WakeRequested);
-				rb.PendingForce = {};
-			}
+		if (rb.PendingImpulse != glm::vec2(0.0f))
+		{
+			b2Body_ApplyLinearImpulseToCenter(body, { rb.PendingImpulse.x, rb.PendingImpulse.y }, rb.WakeRequested);
+			rb.PendingImpulse = {};
+		}
 
-			if (rb.PendingImpulse != glm::vec2(0.0f))
-			{
-				b2Body_ApplyLinearImpulseToCenter(body, { rb.PendingImpulse.x, rb.PendingImpulse.y }, rb.WakeRequested);
-				rb.PendingImpulse = {};
-			}
+		if (rb.PendingTorque != 0.0f)
+		{
+			b2Body_ApplyTorque(body, rb.PendingTorque, rb.WakeRequested);
+			rb.PendingTorque = 0.0f;
+		}
 
-			if (rb.PendingTorque != 0.0f)
-			{
-				b2Body_ApplyTorque(body, rb.PendingTorque, rb.WakeRequested);
-				rb.PendingTorque = 0.0f;
-			}
+		rb.WakeRequested = false;
 
-			rb.WakeRequested = false;
+		if ((Rigidbody2D::BodyType)rb.Type == Rigidbody2D::BodyType::Kinematic)
+		{
+			glm::vec3 pos = transform.GetWorldPosition();
+			glm::vec3 rot = transform.GetWorldEulerRotation();
 
-			if ((Rigidbody2D::BodyType)rb.Type == Rigidbody2D::BodyType::Kinematic)
-			{
-				glm::vec3 pos = transform.GetWorldPosition();
-				glm::vec3 rot = transform.GetWorldEulerRotation();
-
-				b2Body_SetTransform(body, { pos.x, pos.y }, b2MakeRot(glm::radians(rot.z)));
-			}
-		});
+			b2Body_SetTransform(body, { pos.x, pos.y }, b2MakeRot(glm::radians(rot.z)));
+		}
+	};
 
 	Time& time = *pScene->GetEngineContext().Time;
 	b2World_Step(m_PhysicsWorldId, time.GetFixedTimeStep(), 3);
 
-	pScene->ForeachGameObjectWith<Rigidbody2D, TransformComponent>(
-		[this](GameObject obj)
+	for(auto id : view)
+	{
+		GameObject obj = GameObject(id, pScene);
+		auto* runtime = GetRuntime(id);
+		if (!runtime || !b2Body_IsValid(runtime->Body))
+			return;
+
+		auto& rb = obj.GetComponent<Rigidbody2D>();
+		auto& transform = obj.GetTransform();
+
+		b2BodyId body = runtime->Body;
+		b2Transform t = b2Body_GetTransform(body);
+
+		rb.Position = { t.p.x, t.p.y };
+		rb.Rotation = glm::degrees(b2Rot_GetAngle(t.q));
+
+		b2Vec2 vel = b2Body_GetLinearVelocity(body);
+		rb.Velocity = { vel.x, vel.y };
+		rb.AngularVelocity = b2Body_GetAngularVelocity(body);
+		rb.Awake = b2Body_IsAwake(body);
+
+		if ((Rigidbody2D::BodyType)rb.Type == Rigidbody2D::BodyType::Dynamic)
 		{
-			auto id = (GameObjectID)obj;
-			auto* runtime = GetRuntime(id);
-			if (!runtime || !b2Body_IsValid(runtime->Body))
-				return;
+			glm::vec3 pos3 = transform.GetWorldPosition();
+			pos3.x = rb.Position.x;
+			pos3.y = rb.Position.y;
+			transform.SetLocalPosition(pos3);
 
-			auto& rb = obj.GetComponent<Rigidbody2D>();
-			auto& transform = obj.GetTransform();
-
-			b2BodyId body = runtime->Body;
-			b2Transform t = b2Body_GetTransform(body);
-
-			rb.Position = { t.p.x, t.p.y };
-			rb.Rotation = glm::degrees(b2Rot_GetAngle(t.q));
-
-			b2Vec2 vel = b2Body_GetLinearVelocity(body);
-			rb.Velocity = { vel.x, vel.y };
-			rb.AngularVelocity = b2Body_GetAngularVelocity(body);
-			rb.Awake = b2Body_IsAwake(body);
-
-			if ((Rigidbody2D::BodyType)rb.Type == Rigidbody2D::BodyType::Dynamic)
-			{
-				glm::vec3 pos3 = transform.GetWorldPosition();
-				pos3.x = rb.Position.x;
-				pos3.y = rb.Position.y;
-				transform.SetLocalPosition(pos3);
-
-				if (!rb.FixedRotation)
-					transform.SetLocalRotation({ 0.f, 0.f, rb.Rotation });
-			}
-		});
+			if (!rb.FixedRotation)
+				transform.SetLocalRotation({ 0.f, 0.f, rb.Rotation });
+		}
+	};
 
 	HandleEvents(pScene);
 }

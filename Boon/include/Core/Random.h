@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint> //uint64_t
+#include <glm/glm.hpp>
 
 namespace Boon
 {
@@ -39,6 +40,11 @@ namespace Boon
 		 * @return Random float in range.
 		 */
 		static float GetRandomFloatInRange(float min, float max);
+
+		static glm::vec2 GetRandomVec2InRange(const glm::vec2& min, const glm::vec2& max);
+		static glm::vec3 GetRandomVec3InRange(const glm::vec3& min, const glm::vec3& max);
+		static glm::vec4 GetRandomVec4InRange(const glm::vec4& min, const glm::vec4& max);
+		static glm::vec4 GetRandomColorInRange(const glm::vec4& min, const glm::vec4& max);
 	private:
 	};
 }

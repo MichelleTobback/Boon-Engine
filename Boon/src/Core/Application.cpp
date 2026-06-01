@@ -22,6 +22,10 @@
 #include <Reflection/BClass.h>
 #include <Networking/NetRepRegistry.h>
 
+#if defined(BOON_PLATFORM_WEB)
+	#include <emscripten.h>
+#endif
+
 //temp
 #include "Input/InputSystem.h"
 

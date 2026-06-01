@@ -1,13 +1,19 @@
 #pragma once
 #include <glm/glm.hpp>
 
-//TODO - Make wrapper class so these includes can be moved to a cpp file
 #define GLM_ENABLE_EXPERIMENTAL
+
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable: 4201)
+#endif
+
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
+
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif
 
 #include "Reflection/BClassBase.h"
 

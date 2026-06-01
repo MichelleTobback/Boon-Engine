@@ -45,6 +45,21 @@ namespace Boon
         return Unsupported();
     }
 
+    FileDialog::Result FileDialog::OpenFileBlocking()
+    {
+        return Unsupported();
+    }
+
+    FileDialog::Result FileDialog::OpenFilesBlocking()
+    {
+        return Unsupported();
+    }
+
+    FileDialog::Result FileDialog::OpenFolderBlocking()
+    {
+        return Unsupported();
+    }
+
     bool FileDialog::IsBlockingSupported()
     {
         return false;

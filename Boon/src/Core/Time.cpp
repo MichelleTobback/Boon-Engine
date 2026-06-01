@@ -1,52 +1,79 @@
 ﻿#include "Core/Time.h"
 
-#include <chrono>
+#if !defined(__EMSCRIPTEN__)
 #include <thread>
+#endif
 
-// Accumulator for fixed update
-
-void Boon::Time::Start()
+namespace Boon
 {
-    m_StartTime = std::chrono::high_resolution_clock::now();
-    m_LastTime = m_StartTime;
-}
-
-void Boon::Time::Step()
-{
-    m_CurrentTime = Now();
-    m_DeltaTime = std::chrono::duration<float>(m_CurrentTime - m_LastTime).count(); // seconds
-    m_LastTime = m_CurrentTime;
-
-    m_Accumulator += m_DeltaTime;
-    const float maxAccumulatedTime = 0.5f;
-    if (m_Accumulator > maxAccumulatedTime)
-        m_Accumulator = maxAccumulatedTime;
-
-}
-
-bool Boon::Time::FixedStep()
-{
-    if (m_Accumulator >= m_FixedTimeStep)
+    void Time::Start()
     {
-        m_Accumulator -= m_FixedTimeStep;
-        return true;
+        m_StartTime = Now();
+        m_LastTime = m_StartTime;
+        m_CurrentTime = m_StartTime;
+
+        m_DeltaTime = 0.0f;
+        m_Accumulator = 0.0f;
+        m_InterpolationAlpha = 0.0f;
     }
 
-    m_InterpolationAlpha = m_Accumulator / m_FixedTimeStep;
-    return false;
-}
+    void Time::Step()
+    {
+        m_CurrentTime = Now();
 
-void Boon::Time::Wait()
-{
-    const int targetFrameTime = 1000 / m_MaxFPS;
+        m_DeltaTime = std::chrono::duration<float>(m_CurrentTime - m_LastTime).count();
+        m_LastTime = m_CurrentTime;
 
-	const auto frameEnd{ m_LastTime + std::chrono::milliseconds(targetFrameTime) };
-	const auto sleepTime{ frameEnd - Now() };
+        constexpr float maxAccumulatedTime = 0.5f;
 
-	std::this_thread::sleep_for(sleepTime);
-}
+        m_Accumulator += m_DeltaTime;
 
-Boon::Clock::time_point Boon::Time::Now()
-{
-    return Clock::now();
+        if (m_Accumulator > maxAccumulatedTime)
+            m_Accumulator = maxAccumulatedTime;
+    }
+
+    bool Time::FixedStep()
+    {
+        if (m_FixedTimeStep <= 0.0f)
+        {
+            m_InterpolationAlpha = 0.0f;
+            return false;
+        }
+
+        if (m_Accumulator >= m_FixedTimeStep)
+        {
+            m_Accumulator -= m_FixedTimeStep;
+            m_InterpolationAlpha = m_Accumulator / m_FixedTimeStep;
+            return true;
+        }
+
+        m_InterpolationAlpha = m_Accumulator / m_FixedTimeStep;
+        return false;
+    }
+
+    void Time::Wait()
+    {
+#if defined(__EMSCRIPTEN__)
+        return;
+#else
+        if (m_MaxFPS <= 0)
+            return;
+
+        const auto targetFrameTime =
+            std::chrono::duration<float>(1.0f / static_cast<float>(m_MaxFPS));
+
+        const TimePoint targetFrameEnd =
+            m_LastTime + std::chrono::duration_cast<Clock::duration>(targetFrameTime);
+
+        const TimePoint now = Now();
+
+        if (targetFrameEnd > now)
+            std::this_thread::sleep_for(targetFrameEnd - now);
+#endif
+    }
+
+    TimePoint Time::Now()
+    {
+        return Clock::now();
+    }
 }

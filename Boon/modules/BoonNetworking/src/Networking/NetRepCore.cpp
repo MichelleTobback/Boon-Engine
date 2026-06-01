@@ -92,100 +92,103 @@ namespace Boon
 
         NetRepRegistry& reg = NetRepRegistry::Get();
 
-        s.ForeachGameObjectWith<NetIdentity>([&, this](GameObject obj)
+
+        auto view = s.GetAllGameObjectsWith<NetIdentity>();
+        for (auto id : view)
+        {
+            GameObject obj{id, &s};
+            auto& id = obj.GetComponent<NetIdentity>();
+            if (!id.bReplicates || !id.IsAuthority())
+                return;
+
+            ReplicationState state = m_StateCache[id.NetId];
+            state.uuid = id.NetId;
+
+            // -------------------------------------
+            // Check all components first
+            // -------------------------------------
+            struct ComponentDelta
             {
-                auto& id = obj.GetComponent<NetIdentity>();
-                if (!id.bReplicates || !id.IsAuthority())
-                    return;
+                BClassID clsId;
+                uint32_t dirtyMask;
+                Buffer   blob;
+            };
 
-                ReplicationState state = m_StateCache[id.NetId];
-                state.uuid = id.NetId;
+            std::vector<ComponentDelta> dirtyComps;
+            dirtyComps.reserve(4);
 
-                // -------------------------------------
-                // Check all components first
-                // -------------------------------------
-                struct ComponentDelta
+            reg.ForEach([&](ReplicatedClass& comp)
                 {
-                    BClassID clsId;
-                    uint32_t dirtyMask;
-                    Buffer   blob;
-                };
+                    if (!obj.HasComponentByClass(comp.cls))
+                        return;
 
-                std::vector<ComponentDelta> dirtyComps;
-                dirtyComps.reserve(4);
-
-                reg.ForEach([&](ReplicatedClass& comp)
+                    if (comp.serializer && comp.serializer->IsDirty(obj))
                     {
-                        if (!obj.HasComponentByClass(comp.cls))
-                            return;
+                        BinarySerializer serializer{};
+                        comp.serializer->Serialize(serializer, obj);
+                        dirtyComps.push_back({ comp.cls->hash, 0, serializer.GetBuffer() });
+                        return;
+                    }
 
-                        if (comp.serializer && comp.serializer->IsDirty(obj))
+                    void* inst = comp.cls->getComponent(obj);
+                    ReplicatedInstance& repInst = state.components[comp.cls];
+                    if (!repInst.pObject)
+                    {
+                        repInst.pObject = &comp;
+                        repInst.snapshot = Buffer(comp.size);
+                    }
+
+                    uint32_t dirtyMask = 0;
+                    Buffer blob;
+                    Buffer newSnapshot;
+                    newSnapshot.Reserve(comp.size);
+
+                    for (auto& propSet : comp.fields)
+                    {
+                        for (auto& [flag, rf] : propSet)
                         {
-                            BinarySerializer serializer{};
-                            comp.serializer->Serialize(serializer, obj);
-                            dirtyComps.push_back({ comp.cls->hash, 0, serializer.GetBuffer() });
-                            return;
-                        }
+                            uint8_t* cur = (uint8_t*)inst + rf.Offset();
+                            uint8_t* old = repInst.snapshot.DataAt(rf.Packedoffset);
 
-                        void* inst = comp.cls->getComponent(obj);
-                        ReplicatedInstance& repInst = state.components[comp.cls];
-                        if (!repInst.pObject)
-                        {
-                            repInst.pObject = &comp;
-                            repInst.snapshot = Buffer(comp.size);
-                        }
+                            newSnapshot.WriteRaw(cur, rf.Size());
 
-                        uint32_t dirtyMask = 0;
-                        Buffer blob;
-                        Buffer newSnapshot;
-                        newSnapshot.Reserve(comp.size);
-
-                        for (auto& propSet : comp.fields)
-                        {
-                            for (auto& [flag, rf] : propSet)
+                            if (memcmp(cur, old, rf.Size()) != 0)
                             {
-                                uint8_t* cur = (uint8_t*)inst + rf.Offset();
-                                uint8_t* old = repInst.snapshot.DataAt(rf.Packedoffset);
-
-                                newSnapshot.WriteRaw(cur, rf.Size());
-
-                                if (memcmp(cur, old, rf.Size()) != 0)
-                                {
-                                    dirtyMask |= flag;
-                                    blob.WriteRaw(cur, rf.Size());
-                                }
+                                dirtyMask |= flag;
+                                blob.WriteRaw(cur, rf.Size());
                             }
                         }
+                    }
 
-                        if (dirtyMask != 0)
-                        {
-                            dirtyComps.push_back({ comp.cls->hash, dirtyMask, blob });
-                            repInst.snapshot = newSnapshot;
-                        }
-                    });
+                    if (dirtyMask != 0)
+                    {
+                        dirtyComps.push_back({ comp.cls->hash, dirtyMask, blob });
+                        repInst.snapshot = newSnapshot;
+                    }
+                });
 
-                if (dirtyComps.empty())
-                    return;  // do NOT write this object
+            if (dirtyComps.empty())
+                return;  // do NOT write this object
 
-                // -------------------------------------
-                // Write object to stream
-                // -------------------------------------
-                ser.Write(id.NetId);
+            // -------------------------------------
+            // Write object to stream
+            // -------------------------------------
+            ser.Write(id.NetId);
 
-                uint8_t numComps = (uint8_t)dirtyComps.size();
-                ser.Write<uint8_t>(numComps);
+            uint8_t numComps = (uint8_t)dirtyComps.size();
+            ser.Write<uint8_t>(numComps);
 
-                for (auto& dc : dirtyComps)
-                {
-                    ser.Write<BClassID>(dc.clsId);
-                    ser.WriteBits(dc.dirtyMask, 32);
-                    uint32_t sz = static_cast<uint32_t>(dc.blob.Size());
-                    ser.Write<uint32_t>(sz);
-                    ser.WriteBytes(dc.blob.Data(), sz);
-                }
+            for (auto& dc : dirtyComps)
+            {
+                ser.Write<BClassID>(dc.clsId);
+                ser.WriteBits(dc.dirtyMask, 32);
+                uint32_t sz = static_cast<uint32_t>(dc.blob.Size());
+                ser.Write<uint32_t>(sz);
+                ser.WriteBytes(dc.blob.Data(), sz);
+            }
 
-                objectCount++;
-            });
+            objectCount++;
+        };
 
         // Patch objectCount
         *(uint16_t*)(ser.GetBuffer().Data() + objectCountByteOffset) = objectCount;

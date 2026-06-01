@@ -415,7 +415,9 @@ namespace Boon
         if (ec)
             return 0;
 
-        const auto systemTime = std::chrono::clock_cast<std::chrono::system_clock>(fileTime);
+        const auto systemTime = std::chrono::time_point_cast<std::chrono::system_clock::duration>(fileTime
+                - decltype(fileTime)::clock::now()
+                + std::chrono::system_clock::now());
 
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(systemTime.time_since_epoch()).count());
     }

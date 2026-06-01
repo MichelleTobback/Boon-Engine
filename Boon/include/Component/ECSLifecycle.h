@@ -182,7 +182,7 @@ namespace Boon
             if (it == map.end())
                 return;
 
-            it->second.awakeComponent(owner);
+            //it->second.awakeComponent(owner);
         }
 
         void AwakeAll() { for (auto& [_, cb] : map) if (cb.awake)      cb.awake(scene); }

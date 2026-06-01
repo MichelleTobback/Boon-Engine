@@ -6,7 +6,6 @@
 #include <functional>
 #include <vector>
 #include <optional>
-#include <xhash>
 #include <stdexcept>
 #include <memory>
 #include "BProperty.h"

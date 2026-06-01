@@ -246,8 +246,6 @@ namespace Boon
             m_Desc.width = static_cast<uint32_t>(width);
             m_Desc.height = static_cast<uint32_t>(height);
 
-            glViewport(0, 0, width, height);
-
             GetEventBus().Post(WindowResizeEvent(width, height));
         }
 

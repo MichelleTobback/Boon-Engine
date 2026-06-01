@@ -23,9 +23,13 @@ namespace Boon
      */
     inline void BnAssertFail(const char* /*expr*/, const char* /*msg*/, const char* /*file*/, int /*line*/)
     {
-        // You can replace this with your logger:
-        // printf("ASSERT FAILED: %s | %s | %s:%d\n", expr, msg, file, line);
-        __debugbreak(); // halt in debugger
+#if defined(_MSC_VER)
+        __debugbreak();
+#elif defined(__clang__) || defined(__GNUC__)
+        __builtin_trap();
+#else
+        std::abort();
+#endif
     }
 }
 

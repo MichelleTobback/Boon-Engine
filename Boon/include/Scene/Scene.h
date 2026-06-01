@@ -108,17 +108,6 @@ namespace Boon
 		void ForeachGameObject(const std::function<void(GameObject)>& fn);
 
 		template<typename... Components>
-		void ForeachGameObjectWith(const std::function<void(GameObject)>& fn)
-		{
-			auto view = m_Registry.view<Components...>();
-			for (auto ent : view)
-			{
-				GameObject obj{ ent, this };
-				fn(obj);
-			}
-		}
-
-		template<typename... Components>
 		auto GetAllGameObjectsWith()
 		{
 			return m_Registry.view<Components...>();
@@ -217,8 +206,8 @@ namespace Boon
 		void OnBeginOverlap(GameObject overlapped, GameObject other);
 		void OnEndOverlap(GameObject overlapped, GameObject other);
 
-		template <typename T, typename ... TArgs>
-		T& AddComponent(GameObjectID handle, TArgs&& ... args);
+		GameObject CreateGameObject(GameObjectID id);
+
 		void AwakeComponent(GameObjectID handle, const BClass* pClass);
 
 		std::unique_ptr<ECSLifecycleSystem> m_pECSlifecycle;
@@ -258,24 +247,4 @@ namespace Boon
 		bool m_Running{ false };
 		EngineContext* m_pContext;
 	};
-
-	template <typename T, typename ... TArgs>
-	T& Scene::AddComponent(GameObjectID handle, TArgs&& ... args)
-	{
-		T& comp = m_Registry.emplace<T>(handle, std::forward<TArgs>(args)...);
-
-		const BClass* cls = BClassRegistry::Get().Find<T>();
-		//PushCommand({ SceneCommand::Type::AwakeComponent, handle, cls });
-
-		if (cls)
-		{
-			GameObject obj{ handle, this };
-			if (m_Running && cls->awake)
-				cls->awake(obj);
-
-			m_OnComponentAdded.Invoke(obj, cls);
-		}
-
-		return comp;
-	}
 }

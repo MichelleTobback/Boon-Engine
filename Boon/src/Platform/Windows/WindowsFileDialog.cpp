@@ -276,6 +276,21 @@ namespace Boon
         return OpenDialogBlocking(copy, true);
     }
 
+    FileDialog::Result FileDialog::OpenFileBlocking()
+    {
+        return OpenFileBlocking(Options{});
+    }
+
+    FileDialog::Result FileDialog::OpenFilesBlocking()
+    {
+        return OpenFilesBlocking(Options{});
+    }
+
+    FileDialog::Result FileDialog::OpenFolderBlocking()
+    {
+        return OpenFolderBlocking(Options{});
+    }
+
     bool FileDialog::IsBlockingSupported()
     {
         return true;

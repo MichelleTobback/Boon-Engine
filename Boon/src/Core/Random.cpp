@@ -1,10 +1,12 @@
 #include "Core/Random.h"
 
 #include <random>
+#include <cfloat>
 
 namespace Boon
 {
 	static std::random_device s_RandomDevice{};
+
 	static std::mt19937_64& GetRandomEngine64()
 	{
 		static std::mt19937_64 sRandomEngine(s_RandomDevice());
@@ -19,7 +21,7 @@ namespace Boon
 
 uint64_t Boon::Random::GetRandomUint64()
 {
-	static std::uniform_int_distribution<uint64_t> sUniformDist{};
+	std::uniform_int_distribution<uint64_t> sUniformDist{};
 
 	return sUniformDist(GetRandomEngine64());
 }
@@ -31,22 +33,62 @@ int Boon::Random::GetRandomInt()
 
 int Boon::Random::GetRandomIntInRange(int min, int max)
 {
-	static std::uniform_int_distribution<int> sUniformDist(min, max);
+	std::uniform_int_distribution<int> sUniformDist(min, max);
 
 	return sUniformDist(GetRandomEngine());
 }
 
 float Boon::Random::GetRandomFloat()
 {
-	return GetRandomFloatInRange(FLT_MIN, FLT_MAX);
+	std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+	return dist(GetRandomEngine());
 }
 
 float Boon::Random::GetRandomFloatInRange(float min, float max)
 {
-	static std::uniform_real_distribution<float> sUniformDist(min, max);
+	if (min == max)
+		return min;
 
-	return sUniformDist(GetRandomEngine());
+	return std::lerp(min, max, GetRandomFloat());
 }
 
+glm::vec2 Boon::Random::GetRandomVec2InRange(const glm::vec2& min, const glm::vec2& max)
+{
+	return
+	{
+		GetRandomFloatInRange(min.x, max.x),
+		GetRandomFloatInRange(min.y, max.y)
+	};
+}
+
+glm::vec3 Boon::Random::GetRandomVec3InRange(const glm::vec3& min, const glm::vec3& max)
+{
+	return
+	{
+		GetRandomFloatInRange(min.x, max.x),
+		GetRandomFloatInRange(min.y, max.y),
+		GetRandomFloatInRange(min.z, max.z)
+	};
+}
+
+glm::vec4 Boon::Random::GetRandomVec4InRange(const glm::vec4& min, const glm::vec4& max)
+{
+	return
+	{
+		GetRandomFloatInRange(min.x, max.x),
+		GetRandomFloatInRange(min.y, max.y),
+		GetRandomFloatInRange(min.z, max.z),
+		GetRandomFloatInRange(min.w, max.w)
+
+	};
+}
+
+glm::vec4 Boon::Random::GetRandomColorInRange(const glm::vec4& min, const glm::vec4& max)
+{
+	if (min == max)
+		return min;
+
+	return glm::mix(min, max, GetRandomFloat());
+}
 
 

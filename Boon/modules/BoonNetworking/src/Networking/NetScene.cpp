@@ -20,7 +20,11 @@ namespace Boon
     NetScene::NetScene(Scene* scene, NetDriver* driver, SceneManager* sceneManager)
         : m_Scene(scene), m_Driver(driver), m_pSceneManager{ sceneManager }, m_Replication(std::make_unique<NetRepCore>()), m_RPC(std::make_unique<NetRPC>(this))
     {
-        scene->ForeachGameObjectWith<NetIdentity>([this](GameObject obj){RegisterStaticGameObject(obj); });
+        auto view = scene->GetAllGameObjectsWith<NetIdentity>();
+        for (auto id : view)
+        {
+            RegisterStaticGameObject({ id, scene });
+        }
 
         if (m_Driver->GetMode() != ENetDriverMode::Client)
         {

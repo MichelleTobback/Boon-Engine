@@ -160,6 +160,11 @@ void Boon::Scene::OnEndOverlap(GameObject overlapped, GameObject other)
 	m_pECSlifecycle->EndOverlap(overlapped, other);
 }
 
+GameObject Boon::Scene::CreateGameObject(GameObjectID id)
+{
+	return GameObject(id, this);
+}
+
 void Boon::Scene::AwakeComponent(GameObjectID handle, const BClass* pClass)
 {
 	m_OnComponentAdded.Invoke({ handle, this }, pClass);

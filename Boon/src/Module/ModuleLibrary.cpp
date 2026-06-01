@@ -12,6 +12,10 @@
     #include <Windows.h>
 #endif
 
+#if !defined(_WIN32) && !defined(BOON_PLATFORM_WEB)
+    #include <unistd.h>
+#endif
+
 namespace Boon
 {
     ModuleLibrary::ModuleLibrary(const std::filesystem::path& projectRoot)
@@ -344,7 +348,9 @@ namespace Boon
         const std::string stem = originalPath.stem().string();
         const std::string ext = originalPath.extension().string();
 
-#ifdef _WIN32
+#if defined(BOON_PLATFORM_WEB)
+        const uint32_t processId = 0;
+#elif defined(_WIN32)
         const uint32_t processId = static_cast<uint32_t>(::GetCurrentProcessId());
 #else
         const uint32_t processId = static_cast<uint32_t>(::getpid());

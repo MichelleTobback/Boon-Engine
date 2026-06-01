@@ -64,9 +64,14 @@ namespace Boon
         static void OpenFilesAsync(const Options& options, Callback callback);
         static void OpenFolderAsync(const Options& options, Callback callback);
 
-        static Result OpenFileBlocking(const Options& options = {});
-        static Result OpenFilesBlocking(const Options& options = {});
-        static Result OpenFolderBlocking(const Options& options = {});
+        static Result OpenFileBlocking();
+        static Result OpenFileBlocking(const Options& options);
+
+        static Result OpenFilesBlocking();
+        static Result OpenFilesBlocking(const Options& options);
+
+        static Result OpenFolderBlocking();
+        static Result OpenFolderBlocking(const Options& options);
 
         static bool IsBlockingSupported();
         static bool IsFolderPickerSupported();
