@@ -32,6 +32,14 @@ namespace Boon
 
             const std::string content = ss.str();
 
+            if (sourcePath.extension() == ".bsl")
+            {
+                ShaderAsset asset(meta.uuid);
+                asset.m_VertexSource = content;
+                Buffer payload = AssetSerializer<ShaderAsset>::Serialize(&asset);
+                return BAssetFile::Write(exportPath, meta, payload);
+            }
+
             const size_t vertPos = content.find("#vert");
             const size_t fragPos = content.find("#frag");
 
@@ -58,7 +66,7 @@ namespace Boon
 
         std::vector<std::string> GetExtensions() const override
         {
-            return { ".vert", ".frag", ".glsl", ".hlsl" };
+            return { ".vert", ".frag", ".glsl", ".hlsl", ".bsl" };
         }
     };
 }

@@ -2,6 +2,8 @@
 
 #include <sstream>
 
+#include <BoonDebug/Logger.h>
+
 namespace Boon
 {
     static ShaderDataType ParseShaderDataType(const std::string& type)
@@ -143,6 +145,19 @@ namespace Boon
             reflection.MaterialLayout.UniformBinding = binding;
             return;
         }
+
+        if (tag == "@ubo")
+        {
+            std::string name;
+            uint32_t binding = 0;
+
+            stream >> name >> binding;
+
+            if (!name.empty())
+                reflection.UniformBlocks.push_back({ name, binding });
+
+            return;
+        }
     }
 
     ShaderReflection GLSLReflectionProvider::Reflect(const std::string& vertexSource, const std::string& fragmentSource)
@@ -159,6 +174,9 @@ namespace Boon
 
         while (std::getline(fragmentStream, line))
             ParseLine(line, reflection);
+
+        BOON_LOG("Vertex source:\n{}", vertexSource);
+        BOON_LOG("Fragment source:\n{}", fragmentSource);
 
         return reflection;
     }

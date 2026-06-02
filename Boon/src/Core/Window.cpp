@@ -80,7 +80,12 @@ namespace Boon
             if (!m_Desc.icon.empty())
                 SetWindowIcon(m_pWindow, m_Desc.icon);
 
-            glfwSwapInterval(BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::Vsync) ? 1 : 0);
+#if defined(BOON_PLATFORM_WEB)
+            // Browser controls presentation timing
+#else
+            glfwSwapInterval(
+                BitFlag::IsSet(m_Desc.flags, Window::WinConfigFlag::Vsync) ? 1 : 0);
+#endif
 
             glfwSetWindowUserPointer(m_pWindow, this);
 

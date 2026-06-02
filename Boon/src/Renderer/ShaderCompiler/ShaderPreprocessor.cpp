@@ -29,6 +29,39 @@ namespace Boon
         return FileSystem::ParentPath(normalizedPath);
     }
 
+    std::string ShaderPreprocessor::PrepareForPlatform(const std::string& source)
+    {
+#if defined(BOON_PLATFORM_WEB) || defined(BOON_PLATFORM_ANDROID)
+        std::string result = source;
+
+        const size_t versionPos = result.find("#version");
+
+        if (versionPos != std::string::npos)
+        {
+            const size_t lineEnd = result.find('\n', versionPos);
+            const size_t replaceLength =
+                lineEnd == std::string::npos
+                ? result.size() - versionPos
+                : lineEnd - versionPos;
+
+            result.replace(
+                versionPos,
+                replaceLength,
+                "#version 300 es\nprecision highp float;\nprecision highp int;");
+        }
+        else
+        {
+            result =
+                "#version 300 es\nprecision highp float;\nprecision highp int;\n" +
+                result;
+        }
+
+        return result;
+#else
+        return source;
+#endif
+    }
+
     std::string ShaderPreprocessor::ResolveIncludes(
         const std::string& source,
         const std::filesystem::path& sourcePath)

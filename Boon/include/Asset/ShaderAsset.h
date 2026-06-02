@@ -7,11 +7,16 @@
 #include "Core/Memory/Buffer.h"
 #include "Renderer/Shader.h"
 
+#include "Renderer/ShaderCompiler/ShaderPreprocessor.h"
 #include "Renderer/ShaderCompiler/ShaderReflection.h"
 #include "Renderer/ShaderCompiler/GLSLReflectionProvider.h"
+#include "Renderer/ShaderCompiler/ShaderBSLCompiler.h"
+
+#include "Renderer/RHI/RHIContext.h"
 
 #include <memory>
 #include <string>
+#include <filesystem>
 
 namespace Boon
 {
@@ -28,7 +33,9 @@ namespace Boon
         std::shared_ptr<Shader> GetInstance()
         {
             if (!m_RuntimeShader)
-                m_RuntimeShader = Shader::Create(m_VertexSource, m_FragmentSource);
+            {
+                m_RuntimeShader = Shader::Create(m_VertexSource, m_FragmentSource, m_Reflection);
+            }
 
             return m_RuntimeShader;
         }
@@ -63,15 +70,26 @@ namespace Boon
         static ShaderAsset* Load(Buffer& buffer, const AssetMeta& meta)
         {
             size_t cursor = 0;
-
             auto* asset = new ShaderAsset(meta.uuid);
-            asset->m_VertexSource = buffer.ReadString(cursor);
-            asset->m_FragmentSource = buffer.ReadString(cursor);
 
-            GLSLReflectionProvider provider;
-            asset->m_Reflection = provider.Reflect(
-                asset->m_VertexSource,
-                asset->m_FragmentSource);
+            if (meta.sourcePath.extension() == ".bsl")
+            {
+                // TODO - move to cache during import
+                ShaderBSLCompileOptions options{};
+                options.Backend = RHIContext::GetDevice().GetBackend();
+                ShaderBSLCompileResult result = ShaderBSLCompiler::Compile(buffer.ReadString(cursor), options);
+                asset->m_VertexSource = result.VertexSource;
+                asset->m_FragmentSource = result.FragmentSource;
+                asset->m_Reflection = result.Reflection;
+            }
+            else
+            {
+                asset->m_VertexSource = buffer.ReadString(cursor);
+                asset->m_FragmentSource = buffer.ReadString(cursor);
+
+                GLSLReflectionProvider provider;
+                asset->m_Reflection = provider.Reflect(asset->m_VertexSource, asset->m_FragmentSource);
+            }
 
             return asset;
         }

@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <memory>
+#include <glm/glm.hpp>
 
 namespace Boon 
 {
@@ -87,6 +88,8 @@ namespace Boon
 		 * @param value Value to write into the attachment.
 		 */
 		virtual void ClearAttachment(uint32_t attachmentIndex, int value) = 0;
+		virtual void ClearDepthAttachment() = 0;
+		virtual void ClearColorAttachment(uint32_t attachmentIndex, const glm::vec4& color) = 0;
 
 		/**
 		 * @brief Get the renderer-specific id for a color attachment texture.
@@ -95,7 +98,6 @@ namespace Boon
 		 * @return Renderer id for the attachment texture.
 		 */
 		virtual uint32_t GetColorAttachmentRendererID(uint32_t index = 0) const = 0;
-
 		/**
 		 * @brief Get the descriptor used to create this framebuffer.
 		 *

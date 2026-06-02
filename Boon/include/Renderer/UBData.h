@@ -15,6 +15,7 @@ namespace Boon
 		{
 			glm::mat4 World;
 			int ID;
+			int Padding[3];
 		};
 	}
 }

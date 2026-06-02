@@ -1,6 +1,7 @@
 #include "OpenGLFramebuffer.h"
 
 #include "Platform/OpenGL/Common/OpenGLHeaders.h"
+#include <BoonDebug/Logger.h>
 
 #include <algorithm>
 #include <array>
@@ -181,6 +182,14 @@ OpenGLFramebuffer::OpenGLFramebuffer(const FramebufferDescriptor& desc)
 {
     for (const auto& spec : m_Desc.Attachments.Attachments)
     {
+#if defined(BOON_PLATFORM_WEB)
+        if (spec.TextureFormat == FramebufferTextureFormat::RED_INTEGER)
+        {
+            BOON_LOG_WARN("Skipping RED_INTEGER framebuffer attachment on web.");
+            continue;
+        }
+#endif
+
         if (Utils::IsDepthFormat(spec.TextureFormat))
             m_DepthAttachmentDescriptor = spec;
         else
@@ -295,6 +304,13 @@ void OpenGLFramebuffer::Invalidate()
 #endif
     }
 
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+    {
+        BOON_LOG_ERROR("Framebuffer incomplete: {}", status);
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -306,13 +322,12 @@ void OpenGLFramebuffer::Bind()
 
 void OpenGLFramebuffer::Unbind()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-#if !defined(BOON_PLATFORM_WEB)
     if (m_Desc.SwapChainTarget)
     {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
 
         glBlitFramebuffer(
             0,
@@ -326,7 +341,8 @@ void OpenGLFramebuffer::Unbind()
             GL_COLOR_BUFFER_BIT,
             GL_NEAREST);
     }
-#endif
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void OpenGLFramebuffer::Resize(uint32_t width, uint32_t height)
@@ -342,14 +358,14 @@ void OpenGLFramebuffer::Resize(uint32_t width, uint32_t height)
 
 int OpenGLFramebuffer::ReadPixel(uint32_t attachmentIndex, int x, int y)
 {
+#if defined(BOON_PLATFORM_WEB)
+    return -1;
+#else
     if (attachmentIndex >= m_ColorAttachments.size())
         return 0;
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
-
-#if !defined(BOON_PLATFORM_WEB)
     glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
-#endif
 
     int pixelData = 0;
     glReadPixels(x, y, 1, 1, GL_RED_INTEGER, GL_INT, &pixelData);
@@ -357,23 +373,63 @@ int OpenGLFramebuffer::ReadPixel(uint32_t attachmentIndex, int x, int y)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 
     return pixelData;
+#endif
 }
 
 void OpenGLFramebuffer::ClearAttachment(uint32_t attachmentIndex, int value)
 {
+#if defined(BOON_PLATFORM_WEB)
+    if (attachmentIndex >= m_ColorAttachmentDescriptors.size())
+        return;
+
+    if (m_ColorAttachmentDescriptors[attachmentIndex].TextureFormat == FramebufferTextureFormat::RED_INTEGER)
+        return;
+#endif
+
     if (attachmentIndex >= m_ColorAttachments.size())
         return;
 
-    const auto& spec = m_ColorAttachmentDescriptors[attachmentIndex];
-
-#if defined(BOON_PLATFORM_WEB)
     glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
 
-    const GLint clearValue[4] = { value, 0, 0, 0 };
-    glClearBufferiv(GL_COLOR, static_cast<GLint>(attachmentIndex), clearValue);
-#else
-    const GLenum format = Utils::ColorFormatExternal(spec.TextureFormat);
+    const auto format = m_ColorAttachmentDescriptors[attachmentIndex].TextureFormat;
 
-    glClearTexImage(m_ColorAttachments[attachmentIndex], 0, format, GL_INT, &value);
-#endif
+    if (format == FramebufferTextureFormat::RED_INTEGER)
+    {
+        const GLint clearValue[4] = { value, 0, 0, 0 };
+
+        glClearBufferiv(GL_COLOR, static_cast<GLint>(attachmentIndex), clearValue);
+
+        return;
+    }
+
+    const GLfloat clearValue[4] = { static_cast<float>(value), 0.0f, 0.0f, 1.0f };
+
+    glClearBufferfv(GL_COLOR, static_cast<GLint>(attachmentIndex), clearValue);
+}
+
+void Boon::OpenGLFramebuffer::ClearDepthAttachment()
+{
+    glClear(GL_DEPTH_BUFFER_BIT);
+}
+
+void OpenGLFramebuffer::ClearColorAttachment(uint32_t attachmentIndex, const glm::vec4& color)
+{
+    if (attachmentIndex >= m_ColorAttachments.size())
+        return;
+
+    const auto format = m_ColorAttachmentDescriptors[attachmentIndex].TextureFormat;
+    if (format == FramebufferTextureFormat::RED_INTEGER)
+        return;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ID);
+
+    const GLfloat clearValue[4] =
+    {
+        color.r,
+        color.g,
+        color.b,
+        color.a
+    };
+
+    glClearBufferfv(GL_COLOR, static_cast<GLint>(attachmentIndex), clearValue);
 }

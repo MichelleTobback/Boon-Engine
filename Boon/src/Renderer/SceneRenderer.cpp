@@ -23,9 +23,9 @@
 #include "Asset/TextureAsset.h"
 #include "Asset/SpriteAtlasAsset.h"
 
-#include <glm/gtc/matrix_transform.hpp>
+#include <BoonDebug/Logger.h>
 
-#include <glad/glad.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 
@@ -44,13 +44,14 @@ Boon::SceneRenderer::SceneRenderer(const SceneRendererCreateInfo& desc)
 	fbDesc.Width = desc.Width;
 	fbDesc.Height = desc.Height;
 	fbDesc.SwapChainTarget = desc.bIsSwapchainTarget;
-	m_pOutputFB = Framebuffer::Create(fbDesc);
+	//fbDesc.SwapChainTarget = true;
+ 	m_pOutputFB = Framebuffer::Create(fbDesc);
 
 	AssetLibrary& assetLib = *desc.AssetLib;
 
-	auto quadShader = assetLib.Load<ShaderAsset>("shaders/Quad.glsl");
-	auto tilemapShader = assetLib.Load<ShaderAsset>("shaders/Tilemap.glsl");
-	auto lineShader = assetLib.Load<ShaderAsset>("shaders/Line.glsl");
+	auto quadShader = assetLib.Load<ShaderAsset>("shaders/SpriteBatch.bsl");
+	auto tilemapShader = assetLib.Load<ShaderAsset>("shaders/Sprite.bsl");
+	auto lineShader = assetLib.Load<ShaderAsset>("shaders/Line.bsl");
 
 	Renderer2DCreateInfo renderer2dDesc{};
 
@@ -129,17 +130,21 @@ void Boon::SceneRenderer::BeginScene(RenderContext& ctx, Camera* camera, Transfo
 
 	if (camera && cameraTransform)
 	{
-		m_CameraData.ViewProjection = camera->GetProjection() * glm::inverse(cameraTransform->GetWorld());
-		m_pCameraUniformBuffer->SetValue(m_CameraData);
+		m_CameraData.ViewProjection =
+			camera->GetProjection() * glm::inverse(cameraTransform->GetWorld());
+	}
+	else
+	{
+		BOON_LOG_WARN("SceneRenderer: no active camera found.");
+		m_CameraData.ViewProjection = glm::mat4(1.0f);
 	}
 
+	m_pCameraUniformBuffer->SetValue(m_CameraData);
+
 	m_pOutputFB->Bind();
-
-	Renderer::SetClearColor({ 0.f, 0.f, 0.f, 1 });
-	Renderer::Clear();
-
-	// Clear our entity ID attachment to -1
+	m_pOutputFB->ClearColorAttachment(0, { 0.f, 0.f, 0.f, 1.f });
 	m_pOutputFB->ClearAttachment(1, -1);
+	m_pOutputFB->ClearDepthAttachment();
 
 	m_pRenderer2D->Begin(ctx);
 	m_pRenderer3D->Begin(ctx);

@@ -151,9 +151,10 @@ namespace Boon
 
     std::shared_ptr<Shader> OpenGLDevice::CreateShader(
         const std::string& vertexSource,
-        const std::string& fragmentSource)
+        const std::string& fragmentSource,
+        const ShaderReflection& reflection)
     {
-        return std::make_shared<OpenGLShader>(vertexSource, fragmentSource);
+        return std::make_shared<OpenGLShader>(vertexSource, fragmentSource, reflection);
     }
 
     std::shared_ptr<UniformBuffer> OpenGLDevice::CreateUniformBuffer(size_t size, uint32_t binding)

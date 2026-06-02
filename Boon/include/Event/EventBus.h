@@ -34,20 +34,29 @@ namespace Boon
          *
          * A worker thread is created to process asynchronously posted events.
          */
-        EventBus() : m_Stop(false) 
+        EventBus()
+            : m_Stop(false)
         {
-            m_WorkerThread = std::thread([this]() { ProcessQueueThread(); });
+#if !defined(BOON_PLATFORM_WEB)
+            m_WorkerThread = std::thread([this]()
+                {
+                    ProcessQueueThread();
+                });
+#endif
         }
 
         /**
          * @brief Destroy the EventBus and stop the worker thread.
          */
-        ~EventBus() 
+        ~EventBus()
         {
+#if !defined(BOON_PLATFORM_WEB)
             m_Stop = true;
             m_Condition.notify_all();
+
             if (m_WorkerThread.joinable())
                 m_WorkerThread.join();
+#endif
         }
 
         // Subscribe
@@ -111,10 +120,22 @@ namespace Boon
          * The event will be enqueued and processed by the internal worker thread.
          */
         template<typename EventType>
-        void Post(const EventType& event) 
+        void Post(const EventType& event)
         {
-            m_EventQueue.Enqueue([this, event]() { Dispatch(event); });
+#if defined(BOON_PLATFORM_WEB)
+
+            Dispatch(event);
+
+#else
+
+            m_EventQueue.Enqueue([this, event]()
+                {
+                    Dispatch(event);
+                });
+
             m_Condition.notify_one();
+
+#endif
         }
 
     private:

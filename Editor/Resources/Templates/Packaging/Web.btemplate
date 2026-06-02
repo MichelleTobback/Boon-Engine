@@ -145,8 +145,12 @@ target_link_libraries(BoonPackagedStaticModules
 )
 
 target_link_libraries({{TARGET_NAME}} PRIVATE
-	BoonEngine
-	BoonPackagedStaticModules
+    BoonEngine
+    -Wl,--whole-archive
+    BoonPackagedStaticModules
+    {{GAME_PROJECT_TARGET}}
+    ${BOON_PACKAGED_MODULE_TARGETS}
+    -Wl,--no-whole-archive
 )
 
 set_target_properties({{TARGET_NAME}} PROPERTIES

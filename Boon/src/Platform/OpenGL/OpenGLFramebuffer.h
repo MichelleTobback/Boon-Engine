@@ -19,6 +19,8 @@ namespace Boon
 		virtual int ReadPixel(uint32_t attachmentIndex, int x, int y) override;
 
 		virtual void ClearAttachment(uint32_t attachmentIndex, int value) override;
+		virtual void ClearDepthAttachment() override;
+		virtual void ClearColorAttachment(uint32_t attachmentIndex, const glm::vec4& color) override;
 
 		virtual uint32_t GetColorAttachmentRendererID(uint32_t index = 0) const override { return m_ColorAttachments[index]; }
 

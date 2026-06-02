@@ -73,10 +73,17 @@ namespace Boon
         }
     };
 
+    struct ShaderUniformBlock
+    {
+        std::string Name;
+        uint32_t Binding = 0;
+    };
+
     struct ShaderReflection
     {
         VertexBufferLayout VertexLayout;
         MaterialLayout MaterialLayout;
+        std::vector<ShaderUniformBlock> UniformBlocks;
     };
 
     class IShaderReflectionProvider

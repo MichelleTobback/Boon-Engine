@@ -26,7 +26,7 @@ namespace Boon
 
         std::shared_ptr<Framebuffer> CreateFramebuffer(const FramebufferDescriptor& descriptor) override;
 
-        std::shared_ptr<Shader> CreateShader(const std::string& vertexSource, const std::string& fragmentSource) override;
+        std::shared_ptr<Shader> CreateShader(const std::string& vertexSource, const std::string& fragmentSource, const ShaderReflection& reflection) override;
 
         std::shared_ptr<UniformBuffer> CreateUniformBuffer(size_t size, uint32_t binding) override;
 

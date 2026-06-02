@@ -86,7 +86,7 @@ namespace Boon
 		void SubmitPolygon(const std::vector<glm::vec3>& positions, const glm::vec4& color);
 
 	private:
-		static constexpr uint32_t s_MaxTextureSlots = 32;
+		static constexpr uint32_t s_MaxTextureSlots = 16;
 
 		struct QuadBatchState
 		{

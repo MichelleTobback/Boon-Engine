@@ -23,6 +23,8 @@
 #include "Reflection/BClass.h"
 #include <iostream>
 
+#include <BoonDebug/Logger.h>
+
 using namespace Boon;
 
 Runtime::RuntimeState::RuntimeState()
@@ -85,7 +87,13 @@ void Runtime::RuntimeState::OnEnter()
 
 	m_pModuleLib->StartAll(module);
 
-	Scene& scene = sceneManager.CreateScene("scene");
+	const auto scenePath = config.AssetsRoot / config.StartupScene;
+
+	BOON_LOG("Startup scene path: {}", scenePath.string());
+	BOON_LOG("Scene file exists: {}", std::filesystem::exists(scenePath));
+
+
+	Scene& scene = sceneManager.CreateScene("Game");
 	SceneSerializer serializer(scene);
 	serializer.Deserialize(config.AssetsRoot / config.StartupScene);
 	m_pRenderer->SetContext(&scene);

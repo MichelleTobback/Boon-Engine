@@ -9,6 +9,7 @@ namespace Boon
     class ShaderPreprocessor
     {
     public:
+        static std::string PrepareForPlatform(const std::string& source);
         static std::string ResolveIncludes(
             const std::string& source,
             const std::filesystem::path& sourcePath);

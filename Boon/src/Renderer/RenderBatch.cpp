@@ -6,6 +6,8 @@
 #include "Renderer/Renderer.h"
 #include "Renderer/Material.h"
 
+#include "BooNDebug/Logger.h"
+
 namespace Boon
 {
     void RenderBatch::Initialize(uint32_t maxVertices, const std::shared_ptr<Material>& material, std::shared_ptr<IndexBuffer> indexBuffer)
@@ -61,8 +63,10 @@ namespace Boon
         case PrimitiveType::Triangles:
             if (m_IndexBuffer)
             {
-                // Use static index buffer (like quads/meshes)
-                Renderer::DrawIndexed(m_VertexInput, m_IndexBuffer->GetCount());
+                const uint32_t quadCount = m_VertexCount / 4;
+                const uint32_t indexCount = quadCount * 6;
+
+                Renderer::DrawIndexed(m_VertexInput, indexCount);
             }
             else
             {

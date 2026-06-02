@@ -37,10 +37,9 @@ namespace Boon
     struct BClass
     {
         BClass(std::string _name, std::type_index _type)
-            : name(_name), type(_type)
+            : name(std::move(_name)), type(_type)
         {
-            std::hash<std::string> hasher;
-            hash = (BClassID)hasher(_name);
+            hash = static_cast<BClassID>(FNV1a32(name));
         }
 
         BClassID hash;

@@ -3,7 +3,7 @@
 
 using namespace Boon;
 
-std::shared_ptr<Shader> Boon::Shader::Create(const std::string& vertexSrc, const std::string& fragmentSrc)
+std::shared_ptr<Shader> Boon::Shader::Create(const std::string& vertexSrc, const std::string& fragmentSrc, const ShaderReflection& reflection)
 {
-    return RHIContext::GetDevice().CreateShader(vertexSrc, fragmentSrc);
+    return RHIContext::GetDevice().CreateShader(vertexSrc, fragmentSrc, reflection);
 }

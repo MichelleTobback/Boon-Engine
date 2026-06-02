@@ -1,4 +1,5 @@
 #pragma once
+#include "Renderer/ShaderCompiler/ShaderReflection.h"
 
 #include <memory>
 #include <string>
@@ -37,6 +38,6 @@ namespace Boon
 		 * @param fragmentSrc Source code for the fragment shader stage.
 		 * @return Shared pointer to a Shader instance, or nullptr on failure.
 		 */
-		static std::shared_ptr<Shader> Create(const std::string& vertexSrc, const std::string& fragmentSrc);
+		static std::shared_ptr<Shader> Create(const std::string& vertexSrc, const std::string& fragmentSrc, const ShaderReflection& reflection);
 	};
 }

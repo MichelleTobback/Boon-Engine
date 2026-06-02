@@ -169,6 +169,9 @@ void Boon::TilemapRenderPass::Execute(RenderContext& context)
 
 		auto tilemapAsset = tilemap.tilemap.Instance();
 
+		if (tilemapAsset == nullptr)
+			continue;
+
 		if (!tilemapAsset->GetAtlas().IsValid())
 			continue;
 

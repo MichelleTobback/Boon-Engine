@@ -20,7 +20,7 @@ namespace Boon
 	static constexpr uint32_t s_MaxLines = s_MaxQuads * 2;
 	static constexpr uint32_t s_MaxVertices = s_MaxQuads * 4;
 	static constexpr uint32_t s_MaxIndices = s_MaxQuads * 6;
-	static constexpr uint32_t s_MaxTextureSlots = 32;
+	static constexpr uint32_t s_MaxTextureSlots = 16;
 
 	static float ResolveTextureSlot(
 		const std::shared_ptr<Texture2D>& texture,

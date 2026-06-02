@@ -7,7 +7,7 @@ namespace Boon
 	class OpenGLShader final : public Shader
 	{
 	public:
-		OpenGLShader(const std::string& vertexSrc, const std::string& fragmentSrc);
+		OpenGLShader(const std::string& vertexSrc, const std::string& fragmentSrc, const ShaderReflection& reflection);
 		virtual ~OpenGLShader();
 
 		OpenGLShader(const OpenGLShader& other) = delete;
@@ -19,6 +19,7 @@ namespace Boon
 		virtual void Unbind() const override;
 
 	private:
+		void BindUniformBlocks(const ShaderReflection& reflection);
 		uint32_t m_ID;
 	};
 }

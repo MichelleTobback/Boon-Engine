@@ -1,14 +1,17 @@
 #vert
-#version 450 core
+#version 300 es
+precision highp float;
+precision highp int;
 
 layout(location = 0) in vec3 a_Position;
 layout(location = 1) in vec4 a_Color;
 
-layout (location = 0) out vec4 v_Color;
+out vec4 v_Color;
 
-layout(std140, binding = 0) uniform Camera
+// @ubo Camera 0
+layout(std140) uniform Camera
 {
-	mat4 u_ViewProjection;
+    mat4 u_ViewProjection;
 };
 
 void main()
@@ -18,12 +21,13 @@ void main()
 }
 
 #frag
-#version 450 core
+#version 300 es
+precision highp float;
+precision highp int;
 
+in vec4 v_Color;
 
-layout (location = 0) in vec4 v_Color;
-
-layout (location = 0) out vec4 o_Color;
+layout(location = 0) out vec4 o_Color;
 layout(location = 1) out int o_Id;
 
 void main()

@@ -10,6 +10,8 @@
 
 #include "Core/FileSystem.h"
 
+#include "BoonDebug/Logger.h"
+
 namespace Boon
 {
     AssetLibrary::AssetLibrary()
@@ -133,18 +135,13 @@ namespace Boon
         if (resolvedPath.empty() || !FileSystem::Exists(resolvedPath))
             return false;
 
-        if (!m_Manifest.LoadFromFile(resolvedPath))
+        AssetManifest tempManifest;
+        if (!tempManifest.LoadFromFile(resolvedPath))
             return false;
 
-        for (const auto& [handle, entry] : m_Manifest.GetAll())
+        for (const auto& [handle, entry] : tempManifest.GetAll())
         {
-            AssetMeta meta{};
-            meta.uuid = entry.uuid;
-            meta.type = entry.type;
-            meta.sourcePath = entry.logicalPath;
-            meta.runtimePath = entry.runtimePath;
-
-            m_Registry.Add(meta);
+            RegisterManifestEntry(entry);
         }
 
         return true;

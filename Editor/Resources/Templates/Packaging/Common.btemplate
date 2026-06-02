@@ -139,6 +139,8 @@ namespace BoonGenerated
 
 #include <Networking/NetRepRegistry.h>
 
+#include <BoonDebug/Logger.h>
+
 {{MODULE_INCLUDES}}
 
 namespace BoonGenerated
@@ -267,10 +269,13 @@ namespace BoonGenerated
 
 		Boon::SceneManager& sceneManager = *ctx.Scenes;
 
-		Boon::Scene& scene = sceneManager.CreateScene("Main");
+		Boon::Scene& scene = sceneManager.CreateScene("scene");
 		Boon::SceneSerializer serializer(scene);
 
-		serializer.Deserialize(config.ProjectRoot / config.AssetsRoot / config.StartupScene);
+		const std::filesystem::path scenePath =
+			config.ProjectRoot / config.AssetsRoot / config.StartupScene;
+
+		serializer.Deserialize(scenePath);
 
 		if (m_pRenderer)
 			m_pRenderer->SetContext(&scene);
