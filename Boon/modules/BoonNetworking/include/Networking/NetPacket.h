@@ -70,11 +70,17 @@ namespace Boon
         // Reading received packet
         NetPacket(const uint8_t* data, size_t size)
         {
-            // Header first
+            if (!data || size < NetPacketHeader::Size())
+                return;
             std::memcpy(&m_Header, data, NetPacketHeader::Size());
 
             // Remaining buffer for serializer
             size_t payloadSize = size - NetPacketHeader::Size();
+            if (m_Header.ProtocolVersion != 1 || m_Header.PayloadSize != payloadSize)
+            {
+                m_Header.Type = ENetPacketType::None;
+                return;
+            }
             m_Serializer = BinarySerializer(data + NetPacketHeader::Size(), payloadSize);
         }
 
@@ -150,6 +156,8 @@ namespace Boon
         }
 
         ENetPacketType GetType() const { return m_Header.Type; }
+        uint32_t GetServerTick() const { return m_Header.ServerTick; }
+        void SetServerTick(uint32_t tick) { m_Header.ServerTick = tick; }
 
         BinarySerializer& GetSerializer() { return m_Serializer; }
         const BinarySerializer& GetSerializer() const { return m_Serializer; }

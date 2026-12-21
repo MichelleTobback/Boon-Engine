@@ -33,6 +33,7 @@ namespace Boon
 
     bool SteamNetDriver::Initialize(const NetworkSettings& settings, EventBus* eventBus)
     {
+        if (s_Instance) return false;
         m_Settings = settings;
         m_pEventBus = eventBus;
 
@@ -40,15 +41,18 @@ namespace Boon
         if (!GameNetworkingSockets_Init(nullptr, err))
         {
             BOON_LOG_ERROR("Failed to initialize GameNetworkingSockets: {}", err);
+            return false;
         }
 
         m_Interface = SteamNetworkingSockets();
+        s_Instance = this;
 
         // Create poll group
         m_PollGroup = m_Interface->CreatePollGroup();
         if (m_PollGroup == k_HSteamNetPollGroup_Invalid)
         {
             BOON_LOG_ERROR("Failed to create poll group");
+            Shutdown();
             return false;
         }
         ENetDriverMode mode = m_Settings.NetMode;
@@ -60,6 +64,7 @@ namespace Boon
 
             SteamNetworkingIPAddr addr;
             addr.Clear();
+            if (settings.LoopbackOnly) addr.SetIPv4(0x7f000001, settings.Port);
             addr.m_port = m_Settings.Port;
 
             SteamNetworkingConfigValue_t opt;
@@ -69,6 +74,7 @@ namespace Boon
             if (m_ListenSocket == k_HSteamListenSocket_Invalid)
             {
                 BOON_LOG_ERROR("Failed to create listen socket");
+                Shutdown();
                 return false;
             }
 
@@ -81,8 +87,6 @@ namespace Boon
             }
         }
 
-        s_Instance = this;
-
         if (m_OnStartup) m_OnStartup(this);
 
         return true;
@@ -91,7 +95,7 @@ namespace Boon
     // -------------------------------------------------------------------------
     void SteamNetDriver::Shutdown()
     {
-        if (!s_Instance)
+        if (s_Instance != this)
             return;
 
         if (!m_Interface)
@@ -118,13 +122,21 @@ namespace Boon
             m_PollGroup = k_HSteamNetPollGroup_Invalid;
         }
 
+        if (m_Pending != k_HSteamNetConnection_Invalid)
+        {
+            m_Interface->CloseConnection(m_Pending, 0, "Cancelled", false);
+            m_Pending = k_HSteamNetConnection_Invalid;
+        }
         GameNetworkingSockets_Kill();
+        m_Interface = nullptr;
+        m_pEventBus = nullptr;
 
         m_LocalConnectionId = 0;
         s_Instance = nullptr;
         m_Scene = nullptr;
 
         m_OnStartup = nullptr;
+        m_OnConnected = nullptr;
         m_OnDisconnected = nullptr;
         m_OnShutdown = nullptr;
         m_OnPacket = nullptr;
@@ -133,7 +145,7 @@ namespace Boon
     // -------------------------------------------------------------------------
     void SteamNetDriver::Update()
     {
-        if (!s_Instance)
+        if (s_Instance != this)
             return;
 
         m_Interface->RunCallbacks();
@@ -173,7 +185,8 @@ namespace Boon
             return false;
         }
 
-        BOON_LOG_ERROR("Connecting to server at: {} : {} ...", ip, port);
+        m_Pending = hConn;
+        BOON_LOG("Connecting to server at: {} : {} ...", ip, port);
         return true;
     }
 
@@ -207,7 +220,13 @@ namespace Boon
 
                 if (pkt.GetType() == ENetPacketType::AssignID)
                 {
+                    if (!IsClient() || hConn != m_Pending || pkt.GetSerializer().Size() != sizeof(uint64_t))
+                    {
+                        msg->Release();
+                        continue;
+                    }
                     uint64_t connId = pkt.Read<uint64_t>();
+                    m_Pending = k_HSteamNetConnection_Invalid;
 
                     DriverConnection dc;
                     dc.hConn = hConn;
@@ -236,8 +255,9 @@ namespace Boon
                     uint64_t connId = m_ReverseLookup[hConn];
                     NetConnection* conn = m_Connections[connId].conn.get();
 
-                    if (m_Scene)
-                        m_Scene->ProcessPacket(conn, pkt);
+                    // A scene change during dispatch may replace the driver's scene.
+                    if (auto scene = m_Scene)
+                        scene->ProcessPacket(conn, pkt);
 
                     if (m_OnPacket)
                         m_OnPacket(conn, pkt);
@@ -266,6 +286,11 @@ namespace Boon
         if (!IsServer())
             return;
 
+        if (m_Settings.MaxClients && m_Connections.size() >= m_Settings.MaxClients)
+        {
+            m_Interface->CloseConnection(hConn, 0, "Session full", false);
+            return;
+        }
         uint64_t connId = ++m_LocalConnectionId;
 
         DriverConnection dc;
@@ -302,8 +327,12 @@ namespace Boon
             if (IsServer())
                 BOON_LOG("Client {} disconnected", id);
         }
+        if (hConn == m_Pending) m_Pending = k_HSteamNetConnection_Invalid;
         if (IsClient())
+        {
+            m_LocalConnectionId = 0;
             BOON_LOG("Disconnected from server");
+        }
 
         m_Interface->CloseConnection(hConn, 0, nullptr, false);
     }
@@ -326,7 +355,7 @@ namespace Boon
     void SteamNetDriver::StaticOnConnectionStatusChanged(
         SteamNetConnectionStatusChangedCallback_t* info)
     {
-        s_Instance->HandleConnectionStatusChanged(info);
+        if (s_Instance) s_Instance->HandleConnectionStatusChanged(info);
     }
 
     // -------------------------------------------------------------------------

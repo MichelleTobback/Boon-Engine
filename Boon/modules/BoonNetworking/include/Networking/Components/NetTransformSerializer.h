@@ -16,6 +16,15 @@ namespace Boon
             return t.DirtyMask != 0;
         }
 
+        void SerializeFull(BinarySerializer& ser, GameObject obj) override
+        {
+            auto& t = obj.GetComponent<NetTransform>();
+            const auto previous = t.DirtyMask;
+            t.DirtyMask = static_cast<uint32_t>(t.ReplicationFlags) & 0x7eu;
+            Serialize(ser, obj);
+            t.DirtyMask = previous;
+        }
+
         virtual void Serialize(BinarySerializer& ser, GameObject obj) override
         {
             auto& t = obj.GetComponent<NetTransform>();

@@ -36,6 +36,7 @@ namespace Boon
         void OnPacketReceived(Boon::NetConnection* pConnection, Boon::NetPacket& packet);
 
         std::unique_ptr<NetDriver> m_Driver = nullptr;
+        std::weak_ptr<NetScene> m_NetScene;
 
         Boon::Delegate<void(Boon::Scene&)>::Handle m_BindNetSceneHandle;
         EngineContext* m_pEngineContext = nullptr;

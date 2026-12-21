@@ -1,6 +1,7 @@
 #include "Networking/NetRPC.h"
 #include "Networking/NetScene.h"
 #include "Networking/NetDriver.h"
+#include "Networking/NetIdentity.h"
 #include "Networking/NetRepRegistry.h"
 #include "Reflection/BFunction.h"
 #include "Reflection/BClass.h"
@@ -36,21 +37,43 @@ namespace Boon
     // ============================================
     // Read parameter using reflection type
     // ============================================
-    static Variant ReadParam(BinarySerializer& ser, BTypeId type)
+    static bool ReadParam(BinarySerializer& ser, BTypeId type, Variant& out)
     {
+        const auto remaining = ser.Size() - ser.GetReadBitPos() / 8;
+        auto read = [&]<typename T>()
+        {
+            if (remaining < sizeof(T))
+                return false;
+            out = Variant(ser.Read<T>());
+            return true;
+        };
         switch (type)
         {
-        case BTypeId::Int:      return Variant(ser.Read<int>());
-        case BTypeId::Float:    return Variant(ser.Read<float>());
-        case BTypeId::Bool:     return Variant(ser.Read<bool>());
-        case BTypeId::String:   return Variant(ser.ReadString());
-        case BTypeId::Int64:    return Variant(ser.Read<int64_t>());
-
-        case BTypeId::Float2:   return Variant(ser.Read<glm::vec2>());
-        case BTypeId::Float3:   return Variant(ser.Read<glm::vec3>());
-        case BTypeId::Float4:   return Variant(ser.Read<glm::vec4>());
-
-        default: return Variant();
+        case BTypeId::Int:    return read.operator()<int>();
+        case BTypeId::Float:  return read.operator()<float>();
+        case BTypeId::Int64:  return read.operator()<int64_t>();
+        case BTypeId::Float2: return read.operator()<glm::vec2>();
+        case BTypeId::Float3: return read.operator()<glm::vec3>();
+        case BTypeId::Float4: return read.operator()<glm::vec4>();
+        case BTypeId::Bool:
+        {
+            if (!remaining) return false;
+            auto value = ser.Read<uint8_t>();
+            if (value > 1) return false;
+            out = Variant(value != 0);
+            return true;
+        }
+        case BTypeId::String:
+        {
+            if (remaining < sizeof(uint32_t)) return false;
+            auto length = ser.Read<uint32_t>();
+            if (length > remaining - sizeof(uint32_t)) return false;
+            std::string value(length, 0);
+            ser.ReadBytes(value.data(), length);
+            out = Variant(value);
+            return true;
+        }
+        default: return false;
         }
     }
 
@@ -71,7 +94,7 @@ namespace Boon
 
         const auto& rep = NetRepRegistry::Get().GetClass(classId);
         const BFunction* fn = rep.FindServerRPC(fnId);
-        if (!fn) return;
+        if (!fn || args.size() != fn->params.size() || args.size() > 16) return;
 
         for (size_t i = 0; i < args.size(); i++)
             WriteParam(ser, args[i], fn->params[i].typeId);
@@ -95,49 +118,58 @@ namespace Boon
 
         const auto& rep = NetRepRegistry::Get().GetClass(classId);
         const BFunction* fn = rep.FindClientRPC(fnId);
-        if (!fn) return;
+        if (!fn || args.size() != fn->params.size() || args.size() > 16) return;
 
         for (size_t i = 0; i < args.size(); i++)
             WriteParam(ser, args[i], fn->params[i].typeId);
 
-        m_Scene->GetDriver()->Send(m_Scene->GetDriver()->GetConnection(clientId), pkt);
+        if (auto* connection = m_Scene->GetDriver()->GetConnection(clientId))
+            m_Scene->GetDriver()->Send(connection, pkt);
     }
 
     // ============================================
     // RECEIVED RPC (Server OR Client)
     // ============================================
-    void NetRPC::Process(const NetPacket& pkt, bool isServerSide)
+    void NetRPC::Process(const NetPacket& pkt, bool isServerSide, const NetConnection* sender)
     {
-        auto ser = pkt.GetSerializer();
-
-        uint32_t classId = ser.Read<uint32_t>();
-        uint32_t fnId = ser.Read<uint32_t>();
-        UUID uuid = ser.Read<UUID>();
-
-        auto& rep = NetRepRegistry::Get().GetClass(classId);
-
-        const BFunction* fn =
-            isServerSide ? rep.FindServerRPC(fnId)
-            : rep.FindClientRPC(fnId);
-
-        if (!fn)
+        if (!sender || sender->GetState() != ENetConnectionState::Connected ||
+            sender->GetDriver() != m_Scene->GetDriver() || !sender->GetId() ||
+            isServerSide != m_Scene->GetDriver()->IsServer())
             return;
 
-        uint32_t argCount = ser.Read<uint32_t>();
-        Variant args[16];
+        auto ser = pkt.GetSerializer();
+        if (ser.Size() < sizeof(uint32_t) * 3 + sizeof(UUID))
+            return;
 
-        for (uint32_t i = 0; i < argCount; i++)
-        {
-            BTypeId type = fn->params[i].typeId;
-            args[i] = ReadParam(ser, type);
-        }
+        const auto classId = ser.Read<uint32_t>();
+        const auto fnId = ser.Read<uint32_t>();
+        const auto uuid = ser.Read<UUID>();
+        const auto argCount = ser.Read<uint32_t>();
+        auto& rep = NetRepRegistry::Get().GetClass(classId);
+        const auto* fn = isServerSide ? rep.FindServerRPC(fnId) : rep.FindClientRPC(fnId);
+        if (!fn || !fn->thunk || !rep.cls || argCount > 16 || argCount != fn->params.size())
+            return;
 
         GameObject obj = m_Scene->GetGameObjectByUUID(uuid);
-        if (!obj.IsValid())
+        if (!obj.IsValid() || !obj.HasComponentByClass(rep.cls) || !obj.HasComponent<NetIdentity>())
+            return;
+        const auto& id = obj.GetComponent<NetIdentity>();
+        if (id.pScene != m_Scene || (isServerSide &&
+            (!id.IsAuthority() || !m_Scene->CanReceiveServerRPC(uuid, sender->GetId()))))
             return;
 
-        void* component = obj.GetComponentByClass(rep.cls);
-        fn->thunk(component, args, argCount);
-    }
+        Variant args[16];
+        for (uint32_t i = 0; i < argCount; ++i)
+            if (!ReadParam(ser, fn->params[i].typeId, args[i])) return;
+        if (ser.HasRemaining()) return;
 
+        struct RestoreSender
+        {
+            uint64_t& slot;
+            uint64_t previous;
+            ~RestoreSender() { slot = previous; }
+        } restore{m_SenderConnectionId, m_SenderConnectionId};
+        m_SenderConnectionId = sender->GetId();
+        fn->thunk(obj.GetComponentByClass(rep.cls), args, argCount);
+    }
 }

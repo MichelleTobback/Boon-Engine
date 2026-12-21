@@ -30,7 +30,7 @@ namespace Boon
         bool bReplicates = true;
         bool bSpawned = false;
 
-        NetScene* pScene;
+        NetScene* pScene = nullptr;
 
         std::function<void(GameObject, NetIdentity*)> onNetAwake;
 
@@ -46,6 +46,6 @@ namespace Boon
 
     private:
         friend class NetScene;
-        bool m_bOwner;
+        bool m_bOwner = false;
     };
 }

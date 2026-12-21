@@ -40,6 +40,8 @@ Boon::Scene::~Scene()
 	if (m_Running)
 		Sleep();
 
+	m_OnDestroying.Invoke();
+
 	while (!m_Commands.empty())
 		m_Commands.pop();
 

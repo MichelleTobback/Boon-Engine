@@ -163,6 +163,7 @@ namespace Boon
 		 * @return Reference to the component-removed delegate.
 		 */
 		inline Delegate<void(GameObject, const BClass*)>& GetOnComponentRemoved() { return m_OnComponentRemoved; }
+		inline Delegate<void()>& GetOnDestroying() { return m_OnDestroying; }
 
 		/**
 		 * @brief Access the ECS lifecycle system for this scene.
@@ -246,5 +247,6 @@ namespace Boon
 		std::string m_Name;
 		bool m_Running{ false };
 		EngineContext* m_pContext;
+		Delegate<void()> m_OnDestroying;
 	};
 }

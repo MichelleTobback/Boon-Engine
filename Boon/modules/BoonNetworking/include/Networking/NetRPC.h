@@ -8,6 +8,7 @@
 namespace Boon
 {
 	class NetScene;
+	class NetConnection;
 
 	class NetRPC final
 	{
@@ -36,9 +37,14 @@ namespace Boon
 		 * @param pkt Packet containing RPC data.
 		 * @param isServerSide true when processing on the server side.
 		 */
-		void Process(const NetPacket& pkt, bool isServerSide);
+		void Process(const NetPacket& pkt, bool isServerSide, const NetConnection* sender = nullptr);
+
+		// Valid only during a reflected call. Read through the target identity's
+		// NetScene so a game DLL observes the same context as the runtime.
+		uint64_t GetSenderConnectionId() const { return m_SenderConnectionId; }
 
 	private:
 		NetScene* m_Scene;
+		uint64_t m_SenderConnectionId = 0;
 	};
 }

@@ -32,8 +32,6 @@ void NetworkingSubsystem::OnShutdown(EngineContext&)
 
 void NetworkingSubsystem::StartNetwork(NetworkSettings settings, EngineContext& ctx)
 {
-    m_Settings = settings;
-
     if (!m_Driver)
     {
         BOON_LOG("Driver not initialized!");
@@ -43,7 +41,9 @@ void NetworkingSubsystem::StartNetwork(NetworkSettings settings, EngineContext& 
     if (m_Driver->IsRunning())
         return;
 
-    m_Driver->Initialize(settings, ctx.EventBus);
+    m_Settings = settings;
+    if (!m_Driver->Initialize(settings, ctx.EventBus))
+        return;
 
 	if (!m_Driver->IsStandalone())
 	{
@@ -51,38 +51,32 @@ void NetworkingSubsystem::StartNetwork(NetworkSettings settings, EngineContext& 
 		m_Driver->BindOnDisconnectedCallback([this](NetConnection* pConnection) {OnDisconnected(pConnection); });
 		m_Driver->BindOnPacketCallback([this](NetConnection* pConnection, NetPacket& packet) { OnPacketReceived(pConnection, packet); });
 
-        auto createNetScene = [](Scene& scene)
-            {
-                EngineContext& engine = scene.GetEngineContext();
-
-                if (!engine.Scenes)
-                    return;
-
-                NetworkingSubsystem* net = engine.TryGetSubsystem<NetworkingSubsystem>();
-                if (!net)
-                    return;
-
-                NetDriver& driver = net->GetDriver();
-
-                auto netScene = std::make_shared<NetScene>(&scene, &driver, engine.Scenes);
-                driver.BindScene(netScene);
-            };
+        auto createNetScene = [this](Scene& scene)
+        {
+            m_Driver->BindScene(nullptr);
+            auto netScene = std::make_shared<NetScene>(&scene, m_Driver.get(), m_pEngineContext->Scenes);
+            m_NetScene = netScene;
+            m_Driver->BindScene(netScene);
+        };
 
         m_BindNetSceneHandle = ctx.Scenes->BindOnSceneChanged(createNetScene);
         if (ctx.Scenes->HasActiveScene())
             createNetScene(ctx.Scenes->GetActiveScene());
 
-		if (m_Driver->IsClient())
-		{
-			m_Driver->Connect(m_Settings.Ip.c_str(), m_Settings.Port);
-		}
+        if (m_Driver->IsClient() && !m_Driver->Connect(m_Settings.Ip.c_str(), m_Settings.Port))
+            StopNetwork();
 	}
 }
 
 void NetworkingSubsystem::StopNetwork()
 {
     if (m_BindNetSceneHandle.IsValid())
+    {
         m_pEngineContext->Scenes->UnbindOnSceneChanged(m_BindNetSceneHandle);
+        m_BindNetSceneHandle = {};
+    }
+
+    m_NetScene.reset();
 
     if (m_Driver && m_Driver->IsRunning())
         m_Driver->Shutdown();
@@ -96,12 +90,16 @@ void NetworkingSubsystem::Update(EngineContext& ctx)
 
 void NetworkingSubsystem::OnConnected(NetConnection* pConnection)
 {
-	m_pEngineContext->EventBus->Post(Boon::NetConnectionEvent(pConnection->GetId(), Boon::ENetConnectionState::Connected));
+    // The driver pumps connections on the scene thread. Finish the baseline
+    // before handlers can spawn new entities for this connection.
+    if (auto scene = m_NetScene.lock())
+        scene->InitClientScene(pConnection);
+    m_pEngineContext->EventBus->Dispatch(NetConnectionEvent(pConnection->GetId(), ENetConnectionState::Connected));
 }
 
 void NetworkingSubsystem::OnDisconnected(NetConnection* pConnection)
 {
-	m_pEngineContext->EventBus->Post(Boon::NetConnectionEvent(pConnection->GetId(), Boon::ENetConnectionState::Disconnected));
+	m_pEngineContext->EventBus->Dispatch(Boon::NetConnectionEvent(pConnection->GetId(), Boon::ENetConnectionState::Disconnected));
 }
 
 void NetworkingSubsystem::OnPacketReceived(NetConnection* pConnection, NetPacket& packet)

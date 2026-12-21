@@ -15,7 +15,13 @@ namespace Boon
 
     void NetRepCore::ProcessPacket(NetScene& scene, NetPacket& pkt, NetConnection*)
     {
+        if (!scene.GetDriver()->IsClient()) return;
+        const auto tick = pkt.GetServerTick();
+        if (tick && m_ReceivedTick && static_cast<int32_t>(tick - m_ReceivedTick) <= 0)
+            return;
         auto& ser = pkt.GetSerializer();
+        const auto available = [&] { return ser.Size() - ser.GetReadBitPos() / 8; };
+        if (available() < sizeof(uint16_t)) return;
 
         uint16_t objectCount = ser.Read<uint16_t>();
 
@@ -23,25 +29,37 @@ namespace Boon
 
         for (int i = 0; i < objectCount; i++)
         {
+            if (available() < sizeof(UUID) + sizeof(uint8_t)) return;
             UUID uuid = ser.Read<UUID>();
 
             GameObject obj = scene.GetGameObjectByUUID(uuid);
-            if (!obj.IsValid())
-                continue;
-
             uint8_t compCount = ser.Read<uint8_t>();
 
             for (int c = 0; c < compCount; c++)
             {
+                if (available() < sizeof(BClassID) + 2 * sizeof(uint32_t)) return;
                 BClassID compId = ser.Read<BClassID>();
                 uint32_t dirtyMask = ser.ReadBits(32);
                 uint32_t blobSize = ser.Read<uint32_t>();
 
                 // Raw byte blob of modified properties
+                if (!blobSize || blobSize > available()) return;
                 Buffer temp(blobSize);
                 ser.ReadBytes(temp.Data(), blobSize);
 
                 ReplicatedClass& comp = reg.GetClass(compId);
+                // Consume even unknown objects so the next object stays aligned.
+                if (!comp.cls || !obj.IsValid() || !obj.HasComponent<NetIdentity>())
+                    continue;
+
+                if (!comp.serializer)
+                {
+                    size_t expected = 0;
+                    for (const auto& fields : comp.fields)
+                        for (const auto& [flag, field] : fields)
+                            if (dirtyMask & flag) expected += field.Size();
+                    if (expected != blobSize) return;
+                }
 
                 if (!comp.cls->hasComponent(obj))
                 {
@@ -73,6 +91,7 @@ namespace Boon
                 }
             }
         }
+        if (tick) m_ReceivedTick = tick;
     }
 
 
@@ -82,6 +101,11 @@ namespace Boon
     void NetRepCore::Update(NetScene& scene)
     {
         Scene& s = scene.GetScene();
+        // Rebase all peers on join and periodically, even if the last delta
+        // was dropped and the object has since stopped changing.
+        const auto now = std::chrono::steady_clock::now();
+        const bool full = now >= m_NextSnapshot;
+        if (full) m_NextSnapshot = now + std::chrono::milliseconds(500);
 
         BinarySerializer ser;
 
@@ -94,9 +118,9 @@ namespace Boon
 
 
         auto view = s.GetAllGameObjectsWith<NetIdentity>();
-        for (auto id : view)
+        for (auto entity : view)
         {
-            GameObject obj{id, &s};
+            GameObject obj{entity, &s};
             auto& id = obj.GetComponent<NetIdentity>();
             if (!id.bReplicates || !id.IsAuthority())
                 continue;
@@ -122,10 +146,13 @@ namespace Boon
                     if (!obj.HasComponentByClass(comp.cls))
                         return;
 
-                    if (comp.serializer && comp.serializer->IsDirty(obj))
+                    if (comp.serializer)
                     {
+                        if (!full && !comp.serializer->IsDirty(obj)) return;
                         BinarySerializer serializer{};
-                        comp.serializer->Serialize(serializer, obj);
+                        if (full) comp.serializer->SerializeFull(serializer, obj);
+                        else comp.serializer->Serialize(serializer, obj);
+                        if (!serializer.Size()) return;
                         dirtyComps.push_back({ comp.cls->hash, 0, serializer.GetBuffer() });
                         return;
                     }
@@ -140,9 +167,6 @@ namespace Boon
 
                     uint32_t dirtyMask = 0;
                     Buffer blob;
-                    Buffer newSnapshot;
-                    newSnapshot.Reserve(comp.size);
-
                     for (auto& propSet : comp.fields)
                     {
                         for (auto& [flag, rf] : propSet)
@@ -150,12 +174,11 @@ namespace Boon
                             uint8_t* cur = (uint8_t*)inst + rf.Offset();
                             uint8_t* old = repInst.snapshot.DataAt(rf.Packedoffset);
 
-                            newSnapshot.WriteRaw(cur, rf.Size());
-
-                            if (memcmp(cur, old, rf.Size()) != 0)
+                            if (full || memcmp(cur, old, rf.Size()) != 0)
                             {
                                 dirtyMask |= flag;
                                 blob.WriteRaw(cur, rf.Size());
+                                std::memcpy(old, cur, rf.Size());
                             }
                         }
                     }
@@ -163,7 +186,6 @@ namespace Boon
                     if (dirtyMask != 0)
                     {
                         dirtyComps.push_back({ comp.cls->hash, dirtyMask, blob });
-                        repInst.snapshot = newSnapshot;
                     }
                 });
 
@@ -191,13 +213,15 @@ namespace Boon
         };
 
         // Patch objectCount
-        *(uint16_t*)(ser.GetBuffer().Data() + objectCountByteOffset) = objectCount;
+        std::memcpy(ser.GetBuffer().Data() + objectCountByteOffset, &objectCount, sizeof(objectCount));
 
         if (objectCount == 0)
             return;
 
         NetPacket pkt(ENetPacketType::Replication);
+        if (++m_SendTick == 0) ++m_SendTick;
+        pkt.SetServerTick(m_SendTick);
         pkt.WriteBytes(ser.Data(), ser.Size());
-        scene.GetDriver()->Broadcast(pkt, false);
+        scene.GetDriver()->Broadcast(pkt, full);
     }
 }

@@ -10,11 +10,6 @@
 #include "Scene/Scene.h"
 #include "Component/UUIDComponent.h"
 
-#include "Event/EventBus.h"
-#include "Networking/Events/NetConnectionEvent.h"
-
-#include "BoonDebug/Logger.h"
-
 namespace Boon
 {
     NetScene::NetScene(Scene* scene, NetDriver* driver, SceneManager* sceneManager)
@@ -26,38 +21,51 @@ namespace Boon
             RegisterStaticGameObject({ id, scene });
         }
 
-        if (m_Driver->GetMode() != ENetDriverMode::Client)
+        // A scene can be unloaded without a replacement becoming active.
+        m_OnDestroyingHandle = scene->GetOnDestroying().Bind([this] { m_Scene = nullptr; });
+        if (m_Driver->IsServer())
         {
-            m_Scene->GetOnGameObjectSpawned().Bind([this](GameObject obj) { RegisterDynamicGameObject(obj, 1); });
-            m_Scene->GetOnGameObjectDestroyed() += [this](GameObject obj) { BroadcastDespawn(obj.GetUUID()); };
-            m_Scene->GetOnComponentAdded() += [this](GameObject  obj, const BClass* cls) {BroadcastComponent(obj.GetUUID(), cls->hash, true); };
-            m_Scene->GetOnComponentRemoved() += [this](GameObject  obj, const BClass* cls) {BroadcastComponent(obj.GetUUID(), cls->hash, false); };
-
-            m_ClientConnectedEvent = driver->GetEventBus().Subscribe<NetConnectionEvent>([this](const NetConnectionEvent& e)
-                {
-                    NetConnection con{ e.ConnectionId, GetDriver() };
-                    InitClientScene(&con);
-                });
+            m_OnObjectSpawnedHandle = scene->GetOnGameObjectSpawned().Bind(
+                [this](GameObject obj) { RegisterDynamicGameObject(obj, m_Driver->GetLocalConnectionId()); });
+            m_OnObjectDestroyedHandle = scene->GetOnGameObjectDestroyed().Bind(
+                [this](GameObject obj) { BroadcastDespawn(obj.GetUUID()); });
+            m_OnComponentAddedHandle = scene->GetOnComponentAdded().Bind(
+                [this](GameObject obj, const BClass* cls) { BroadcastComponent(obj.GetUUID(), cls->hash, true); });
+            m_OnComponentRemovedHandle = scene->GetOnComponentRemoved().Bind(
+                [this](GameObject obj, const BClass* cls) { BroadcastComponent(obj.GetUUID(), cls->hash, false); });
         }
     }
 
     NetScene::~NetScene()
     {
-        if (m_Scene)
+        if (!m_Scene) return;
+        m_Scene->GetOnDestroying().Unbind(m_OnDestroyingHandle);
+        m_Scene->GetOnGameObjectSpawned().Unbind(m_OnObjectSpawnedHandle);
+        m_Scene->GetOnGameObjectDestroyed().Unbind(m_OnObjectDestroyedHandle);
+        m_Scene->GetOnComponentAdded().Unbind(m_OnComponentAddedHandle);
+        m_Scene->GetOnComponentRemoved().Unbind(m_OnComponentRemovedHandle);
+        auto view = m_Scene->GetAllGameObjectsWith<NetIdentity>();
+        for (auto entity : view)
         {
-            m_Scene->GetOnGameObjectSpawned().Unbind(m_OnObjectSpawnedHandle);
-            m_Scene->GetOnGameObjectSpawned().Unbind(m_OnObjectDestroyedHandle);
-            m_Scene->GetOnGameObjectSpawned().Unbind(m_OnComponentAddedHandle);
-            m_Scene->GetOnGameObjectSpawned().Unbind(m_OnComponentRemovedHandle);
+            auto& id = view.get<NetIdentity>(entity);
+            if (id.pScene != this) continue;
+            id.pScene = nullptr;
+            id.Role = ENetRole::None;
+            id.bSpawned = id.m_bOwner = false;
+            id.OwnerConnectionId = 0;
         }
+    }
 
-        m_DynamicOwnership = {};
-        GetDriver()->GetEventBus().Unsubscribe<NetConnectionEvent>(m_ClientConnectedEvent);
+    bool NetScene::CanReceiveServerRPC(UUID target, uint64_t sender) const
+    {
+        // Placed objects are shared. Their RPC validates gameplay permissions.
+        const auto it = m_DynamicOwnership.find(target);
+        return it == m_DynamicOwnership.end() || it->second == sender;
     }
 
     void NetScene::Update()
     {
-        if (m_Driver->IsServer())
+        if (m_Scene && m_Driver->IsServer())
             m_Replication->Update(*this);
     }
 
@@ -71,10 +79,10 @@ namespace Boon
         NetIdentity& ni = gameObject.GetOrAddComponent<NetIdentity>();
         ni.NetId = id;
         ni.Role = m_Driver->IsServer() ? ENetRole::Authority : ENetRole::SimulatedProxy;
-        ni.OwnerConnectionId = m_Driver->GetLocalConnectionId();
+        ni.OwnerConnectionId = m_Driver->IsServer() ? m_Driver->GetLocalConnectionId() : 0;
         ni.pScene = this;
         ni.bSpawned = true;
-        ni.m_bOwner = true;
+        ni.m_bOwner = m_Driver->IsServer();
 
         if (ni.onNetAwake) ni.onNetAwake(gameObject, &ni);
 
@@ -148,6 +156,10 @@ namespace Boon
     // -------------------------------------------------------------------------
     void NetScene::ProcessPacket(NetConnection* sender, NetPacket& pkt)
     {
+        if (!m_Scene || !sender || sender->GetState() != ENetConnectionState::Connected)
+            return;
+        if (m_Driver->IsServer() && pkt.GetType() != ENetPacketType::RPC)
+            return;
         switch (pkt.GetType())
         {
         case ENetPacketType::Spawn:    
@@ -163,7 +175,7 @@ namespace Boon
         case ENetPacketType::Replication:
             m_Replication->ProcessPacket(*this, pkt, sender); break;
         case ENetPacketType::RPC:
-            m_RPC->Process(pkt, m_Driver->IsServer()); break;
+            m_RPC->Process(pkt, m_Driver->IsServer(), sender); break;
         default:
             break;
         }
@@ -238,7 +250,7 @@ namespace Boon
         {
             obj.AddComponentFromClass(cls);
         }
-        else if (obj.HasComponentByClass(cls))
+        else if (!add && obj.HasComponentByClass(cls))
         {
             obj.RemoveComponentByClass(cls);
         }
@@ -308,6 +320,7 @@ namespace Boon
 
     void NetScene::BroadcastDespawn(const UUID& uuid)
     {
+        m_Replication->Forget(uuid);
         if (m_DynamicOwnership.find(uuid) == m_DynamicOwnership.end())
             return;
 
@@ -339,6 +352,8 @@ namespace Boon
 
     void NetScene::InitClientScene(NetConnection* conn)
     {
+        if (!m_Scene || !m_Driver->IsServer() || !conn) return;
+        m_Replication->RequestSnapshot();
         if (m_DynamicOwnership.empty())
             return;
 
@@ -378,7 +393,7 @@ namespace Boon
             {
                 BClassID compId = pkt.Read<BClassID>();
                 const BClass* cls = BClassRegistry::Get().Find(compId);
-                instance.GetOrAddComponentByClass(cls);
+                if (cls) instance.GetOrAddComponentByClass(cls);
             }
         }
     }

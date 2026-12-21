@@ -9,6 +9,7 @@
 
 #include <unordered_map>
 #include <vector>
+#include <chrono>
 
 namespace Boon
 {
@@ -21,6 +22,8 @@ namespace Boon
 
         void ProcessPacket(NetScene& scene, NetPacket& pkt, NetConnection* sender);
         void Update(NetScene& scene);
+        void RequestSnapshot() { m_NextSnapshot = {}; }
+        void Forget(UUID id) { m_StateCache.erase(id); }
 
     private:
         struct ReplicatedInstance
@@ -37,5 +40,8 @@ namespace Boon
 
         // Cache: UUID -> state
         std::unordered_map<UUID, ReplicationState> m_StateCache;
+        std::chrono::steady_clock::time_point m_NextSnapshot{};
+        uint32_t m_SendTick = 0;
+        uint32_t m_ReceivedTick = 0;
     };
 }

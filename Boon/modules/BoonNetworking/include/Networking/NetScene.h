@@ -122,6 +122,9 @@ namespace Boon
          */
         GameObject InstantiateGameObject(uint64_t connectionId, UUID uuid = UUID());
 
+        void InitClientScene(NetConnection* conn);
+        bool CanReceiveServerRPC(UUID target, uint64_t sender) const;
+
     private:
         void HandleSpawnPacket(NetConnection* sender, NetPacket& pkt);
         void HandleDespawnPacket(NetConnection* sender, NetPacket& pkt);
@@ -137,8 +140,6 @@ namespace Boon
         void BroadcastComponent(const UUID& uuid, const BClassID& component, bool add);
         void BroadcastLoadScene(const SceneID& sceneId);
 
-        void InitClientScene(NetConnection* conn);
-
     private:
         Scene* m_Scene = nullptr;
         SceneManager* m_pSceneManager = nullptr;
@@ -150,10 +151,10 @@ namespace Boon
         std::unordered_map<UUID, uint64_t> m_DynamicOwnership;
         bool m_bRegisterDynamicObject{ true };
 
-        EventListenerID m_ClientConnectedEvent;
+        Delegate<void()>::Handle m_OnDestroyingHandle;
         Delegate<void(GameObject)>::Handle m_OnObjectSpawnedHandle;
         Delegate<void(GameObject)>::Handle m_OnObjectDestroyedHandle;
-        Delegate<void(GameObject)>::Handle m_OnComponentAddedHandle;
-        Delegate<void(GameObject)>::Handle m_OnComponentRemovedHandle;
+        Delegate<void(GameObject, const BClass*)>::Handle m_OnComponentAddedHandle;
+        Delegate<void(GameObject, const BClass*)>::Handle m_OnComponentRemovedHandle;
     };
 }

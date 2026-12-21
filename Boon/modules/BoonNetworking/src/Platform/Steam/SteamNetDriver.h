@@ -59,7 +59,7 @@ namespace Boon
         // Client connect
         virtual bool Connect(const char* host, uint16_t port) override;
 
-        virtual bool IsRunning() const override { return s_Instance; }
+        virtual bool IsRunning() const override { return s_Instance == this; }
 
         // ---------------------------------------------------------
         // Callback Dispatchers (Static entrypoint → instance)
@@ -75,6 +75,7 @@ namespace Boon
         // Steam Networking Handles
         // ---------------------------------------------------------
         ISteamNetworkingSockets* m_Interface = nullptr;
+        HSteamNetConnection m_Pending = k_HSteamNetConnection_Invalid;
         HSteamListenSocket m_ListenSocket = k_HSteamListenSocket_Invalid;
         HSteamNetPollGroup m_PollGroup = k_HSteamNetPollGroup_Invalid;
         static SteamNetDriver* s_Instance;
