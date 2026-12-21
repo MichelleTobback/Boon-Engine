@@ -124,7 +124,7 @@ namespace BoonEditor
         if (it == m_HandleToPath.end())
             return;
 
-        const Path storedPath = it->second;
+        const DatabasePath storedPath = it->second;
 
         const std::filesystem::path logicalPath = storedPath.Path.lexically_normal();
         const std::filesystem::path sourcePath = storedPath.SourcePath().lexically_normal();
@@ -245,7 +245,7 @@ namespace BoonEditor
         if (it == m_HandleToPath.end())
             return {};
 
-        Path& record = it->second;
+        DatabasePath& record = it->second;
 
         std::filesystem::path oldSource =
             record.SourcePath().lexically_normal();
@@ -381,7 +381,7 @@ namespace BoonEditor
         if (it == m_HandleToPath.end())
             return {};
 
-        const Path sourceRecord = it->second;
+        const DatabasePath sourceRecord = it->second;
 
         const std::filesystem::path sourcePath =
             sourceRecord.SourcePath().lexically_normal();
@@ -593,7 +593,7 @@ namespace BoonEditor
         if (it == m_HandleToPath.end())
             return {};
 
-        Path& record = it->second;
+        DatabasePath& record = it->second;
 
         std::filesystem::path oldSource =
             record.SourcePath().lexically_normal();
@@ -675,7 +675,7 @@ namespace BoonEditor
         if (it == m_HandleToPath.end())
             return {};
 
-        Path oldRecord = it->second;
+        DatabasePath oldRecord = it->second;
 
         std::filesystem::path oldSource = oldRecord.SourcePath();
         std::filesystem::path newSource = oldSource.parent_path() / newName;
@@ -795,7 +795,7 @@ namespace BoonEditor
 
     void AssetDatabase::ForEachEntry(const std::function<void(AssetHandle, const std::string&)>& fn)
     {
-        for (auto [handle, path] : m_HandleToPath)
+        for (const auto& [handle, path] : m_HandleToPath)
         {
             fn(handle, path.Path.string());
         }

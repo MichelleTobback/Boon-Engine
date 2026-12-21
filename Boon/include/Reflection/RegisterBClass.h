@@ -74,7 +74,7 @@ namespace Boon
                 T& comp = go.template GetComponent<T>();
                 return static_cast<void*>(&comp);
             };
-        cls.hasComponent = [](GameObject& go) -> bool
+        cls.hasComponent = [](const GameObject& go) -> bool
             {
                 return go.template HasComponent<T>();
             };

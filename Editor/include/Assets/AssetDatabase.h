@@ -74,10 +74,37 @@ namespace BoonEditor
 	private:
 		AssetDatabase();
 
-		struct Path
+		struct DatabasePath
 		{
 			int Root;
 			std::filesystem::path Path;
+
+			DatabasePath() = default;
+			DatabasePath(const DatabasePath& other)
+				: Root(other.Root)
+			{
+			}
+
+			DatabasePath(DatabasePath&& other) noexcept
+				: Root(std::move(other.Root))
+			{
+			}
+
+			DatabasePath& operator=(const DatabasePath& other)
+			{
+				if (this != &other)
+					Root = other.Root;
+
+				return *this;
+			}
+
+			DatabasePath& operator=(DatabasePath&& other) noexcept
+			{
+				if (this != &other)
+					Root = std::move(other.Root);
+
+				return *this;
+			}
 
 			std::filesystem::path FullPath() const 
 			{
@@ -109,7 +136,7 @@ namespace BoonEditor
 
 		void RebuildAndSaveManifestForRoot(int rootIndex);
 
-		std::unordered_map<AssetHandle, Path> m_HandleToPath;
+		std::unordered_map<AssetHandle, DatabasePath> m_HandleToPath;
 		std::unordered_map<std::string, AssetHandle> m_PathToHandle;
 		bool m_Dirty = false;
 		AssetLibrary* m_pAssetLib = nullptr;

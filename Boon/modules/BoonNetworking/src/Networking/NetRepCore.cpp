@@ -99,9 +99,9 @@ namespace Boon
             GameObject obj{id, &s};
             auto& id = obj.GetComponent<NetIdentity>();
             if (!id.bReplicates || !id.IsAuthority())
-                return;
+                continue;
 
-            ReplicationState state = m_StateCache[id.NetId];
+            ReplicationState& state = m_StateCache[id.NetId];
             state.uuid = id.NetId;
 
             // -------------------------------------
@@ -168,7 +168,7 @@ namespace Boon
                 });
 
             if (dirtyComps.empty())
-                return;  // do NOT write this object
+                continue;  // do NOT write this object
 
             // -------------------------------------
             // Write object to stream

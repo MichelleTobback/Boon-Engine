@@ -57,7 +57,7 @@ namespace Boon
         using AwakeFn = void (*)(GameObject&);
         using AddComponentFn = void* (*)(GameObject&);
         using GetComponentFn = void* (*)(GameObject&);
-        using HasComponentFn = bool (*)(GameObject&);
+        using HasComponentFn = bool (*)(const GameObject&);
         using RemoveComponentFn = void (*)(GameObject&);
 
         RegisterFunc registerLifecycle = nullptr;
