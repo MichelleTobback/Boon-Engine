@@ -54,6 +54,10 @@ namespace Boon
 
 		void FlushRenderQueue(RenderContext& ctx);
 
+		// Opt-in painter stream. One albedo per adjacent run on slot 1,
+		// slot 0 white, slots 2+ free for material maps. Separate from legacy Begin/End.
+		void DrawOrdered(std::vector<QuadRenderItem2D>& quads);
+
 		void SubmitQuad(const QuadRenderItem2D& item);
 
 		void SubmitQuad(

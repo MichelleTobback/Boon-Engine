@@ -13,6 +13,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace Boon
 {
@@ -275,6 +276,9 @@ void Renderer2D::FlushRenderQueue(RenderContext&)
 				texture = materialTexture;
 		}
 
+		if (batchState.Batch.GetVertexCount() + 4 > s_MaxVertices)
+			batchState.Batch.NextBatch();
+
 		const float textureIndex = ResolveTextureSlot(
 			texture,
 			batchState.TextureSlots,
@@ -345,4 +349,58 @@ Renderer2D::QuadBatchState& Renderer2D::GetOrCreateQuadBatch(const std::shared_p
 		});
 
 	return state;
+}
+
+void Renderer2D::DrawOrdered(std::vector<QuadRenderItem2D>& quads)
+{
+    std::stable_sort(quads.begin(), quads.end(), [](const auto& a, const auto& b) {
+        return a.SortLayer == b.SortLayer ? a.SortOrder < b.SortOrder : a.SortLayer < b.SortLayer;
+    });
+    QuadBatchState* active = nullptr;
+    auto finish = [&] {
+        if (active) active->Batch.NextBatch();
+    };
+    for (const auto& q : quads)
+    {
+        const auto& mat = q.MaterialOverride ? q.MaterialOverride : m_pDefaultQuadMaterial;
+        auto texture = q.Texture ? q.Texture : m_pWhiteTexture;
+        if (!active || active->Material != mat || active->TextureSlots[1] != texture)
+        {
+            finish();
+            if (!mat || !mat->GetPipeline()) throw std::invalid_argument("Missing ordered material");
+            const auto& layout = mat->GetPipeline()->GetDescriptor().Layout;
+            const auto& fields = layout.GetElements();
+            using T = ShaderDataType;
+            const T types[] = {T::Float3, T::Float4, T::Float2, T::Float, T::Float, T::Int};
+            const size_t offsets[] = {offsetof(QuadVertex, Position), offsetof(QuadVertex, Color),
+                offsetof(QuadVertex, TexCoord), offsetof(QuadVertex, TexIndex),
+                offsetof(QuadVertex, TilingFactor), offsetof(QuadVertex, GameObjectID)};
+            if (layout.GetStride() != sizeof(QuadVertex) || fields.size() != std::size(types))
+                throw std::invalid_argument("Ordered draw needs a quad vertex material");
+            for (size_t i = 0; i < fields.size(); ++i)
+                if (fields[i].Type != types[i] || fields[i].Offset != offsets[i])
+                    throw std::invalid_argument("Ordered draw attribute mismatch");
+            active = &GetOrCreateQuadBatch(mat);
+            active->Batch.Begin();
+            active->TextureSlots[1] = texture;
+            active->TextureSlotIndex = 2;
+        }
+        if (active->Batch.GetVertexCount() + 4 > s_MaxVertices)
+        {
+            finish();
+            active->TextureSlotIndex = 2;
+        }
+        const glm::vec2 uv[] = {q.UV0, {q.UV1.x,q.UV0.y}, q.UV1, {q.UV0.x,q.UV1.y}};
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& v = active->Batch.PushVertex<QuadVertex>();
+            v.Position = q.Transform * m_QuadVertexPositions[i];
+            v.Color = q.Color;
+            v.TexCoord = uv[i];
+            v.TexIndex = 1.f;
+            v.TilingFactor = q.TilingFactor;
+            v.GameObjectID = q.EntityID;
+        }
+    }
+    finish();
 }

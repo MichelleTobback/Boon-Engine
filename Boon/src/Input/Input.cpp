@@ -735,6 +735,12 @@ namespace Boon
         return m_pImpl->GetKeyState(key) == KeyState::Pressed;
     }
 
+    bool Input::IsKeyDown(KeyCode key) const
+    {
+        const unsigned k = static_cast<unsigned>(key);
+        return k < Impl::MAX_KEYS && (m_pImpl->keyStates[k / 64] & (1ULL << (k % 64)));
+    }
+
     bool Input::IsKeyHeld(KeyCode key) const
     {
         const KeyState state = m_pImpl->GetKeyState(key);

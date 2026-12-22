@@ -53,10 +53,10 @@ namespace Boon
         if (path.empty())
             return true;
 
-        if (std::filesystem::exists(path, ec))
-            return std::filesystem::is_directory(path, ec);
-
-        return std::filesystem::create_directories(path, ec);
+        // A second player may create the shared directory during startup.
+        // create_directories also returns false when it already exists.
+        return std::filesystem::create_directories(path, ec) ||
+               std::filesystem::is_directory(path, ec);
     }
 
     bool FileSystem::Remove(const Path& path)

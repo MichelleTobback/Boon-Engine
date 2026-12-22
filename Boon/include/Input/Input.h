@@ -53,6 +53,8 @@ namespace Boon
 
         bool IsKeyPressed(KeyCode key) const;
         bool IsKeyHeld(KeyCode key) const;
+        // Physical state without the action buffer, for continuous movement.
+        bool IsKeyDown(KeyCode key) const;
         bool IsKeyReleased(KeyCode key) const;
         bool IsKeyTriggered(KeyCode key, InputTrigger trigger) const;
 

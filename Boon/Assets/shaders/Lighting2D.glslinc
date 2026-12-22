@@ -1,0 +1,60 @@
+// Include in a GLSL fragment shader. RGB input and output are linear.
+struct Source2D { vec4 pos, rgb, cone; ivec4 flags; };
+struct Edge2D { vec4 ends; ivec4 mask; };
+layout(std140,binding=3) uniform Lights2D {
+    vec4 ambient;
+    ivec4 counts;
+    Source2D lights[8];
+    Edge2D edges[6];
+};
+float cross2(vec2 a, vec2 b) { return a.x*b.y - a.y*b.x; }
+bool blocked(vec2 origin, vec2 ray, int bits, float bias) {
+    for(int j=0;j<counts.y;j++) {
+        if((edges[j].mask.x & bits)==0) continue;
+        vec4 e=edges[j].ends;
+        vec2 s=e.zw-e.xy, a=e.xy-origin;
+        float d=cross2(ray,s);
+        if(abs(d)<.00001) continue;
+        float t=cross2(a,s)/d, u=cross2(a,ray)/d;
+        if(t>bias && t<1.-bias && u>=0. && u<=1.) return true;
+    }
+    return false;
+}
+vec3 irradiance(vec2 p, int mask, vec3 normal, float normalStrength, float bias) {
+    vec3 sum=ambient.rgb;
+    for(int i=0;i<counts.x;i++) {
+        Source2D l=lights[i];
+        int bits=mask & l.flags.x;
+        vec2 d=p-l.pos.xy;
+        float square=dot(d,d), r=l.pos.z;
+        if(bits==0 || square>=r*r) continue;
+        float power=pow(1.-square/(r*r),l.pos.w);
+        float len=sqrt(square);
+        if(len>.0001 && dot(l.cone.xy,l.cone.xy)>.5)
+            power*=smoothstep(l.cone.z,l.cone.w,dot(d/len,l.cone.xy));
+        if(power<=0.) continue;
+        if(i==counts.z && len>bias && blocked(l.pos.xy,d,bits,bias/len)) continue;
+        if(normalStrength>0.) power*=mix(1.,max(0.,dot(normal,normalize(vec3(-d,r*.38)))),normalStrength);
+        sum+=l.rgb.rgb*l.rgb.a*power;
+    }
+    return sum;
+}
+vec3 linearRGB(vec3 x) {
+    return mix(x/12.92,pow((x+.055)/1.055,vec3(2.4)),greaterThan(x,vec3(.04045)));
+}
+vec3 displayRGB(vec3 x) {
+    x=max(x,vec3(0));
+    return mix(12.92*x,1.055*pow(x,vec3(1./2.4))-.055,greaterThan(x,vec3(.0031308)));
+}
+vec3 lightSprite(vec3 albedo, vec3 emission, vec2 p, int mask) {
+    return displayRGB(linearRGB(albedo)*irradiance(p,mask,vec3(0,0,1),0.,.5)+emission);
+}
+// Integrate light coverage across a native pixel without filtering the albedo or IDs.
+vec3 lightCoverage(vec2 p,int mask,vec3 normal,float strength,float pixelSize,bool smoothLight){
+    if(!smoothLight)return irradiance(p,mask,normal,strength,pixelSize*.5);
+    vec2 d=vec2(.25,-.25)*pixelSize;
+    return .25*(irradiance(p+d,mask,normal,strength,pixelSize*.5)+
+                irradiance(p-d,mask,normal,strength,pixelSize*.5)+
+                irradiance(p+d.xx,mask,normal,strength,pixelSize*.5)+
+                irradiance(p-d.xx,mask,normal,strength,pixelSize*.5));
+}

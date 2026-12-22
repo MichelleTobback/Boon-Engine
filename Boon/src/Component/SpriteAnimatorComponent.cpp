@@ -5,6 +5,7 @@
 
 #include "Core/ServiceLocator.h"
 #include "Core/Time.h"
+#include <cmath>
 
 using namespace Boon;
 
@@ -38,14 +39,14 @@ void Boon::SpriteAnimatorComponent::Update(GameObject obj)
 	m_Timer += obj.GetScene()->GetTime().GetDeltaTime() * clip.Speed;
 	if (m_Timer >= frameTime)
 	{
-		m_Timer = 0.f;
-
-		if (++m_Current == clip.Frames.size())
-			m_Current = 0;
+		const double steps = std::floor(double(m_Timer) / frameTime);
+		m_Timer = std::fmod(m_Timer, frameTime);
+		const auto advance = static_cast<size_t>(std::fmod(steps, double(clip.Frames.size())));
+		m_Current = static_cast<int>((m_Current + advance) % clip.Frames.size());
 
 		m_Dirty = true;
 	}
-	if (m_Dirty)
+	if (m_Dirty && Atlas->Exists(clip.Frames[m_Current]))
 	{
 		pRenderer->Sprite = clip.Frames[m_Current];
 		m_Dirty = false;

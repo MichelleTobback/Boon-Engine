@@ -16,6 +16,7 @@ namespace Boon
 		OpenGLUniformBuffer& operator=(OpenGLUniformBuffer&& other) = delete;
 
 	private:
+		void Bind() const override;
 		void SetData(const void* data, size_t size, uint32_t offset) override;
 
 		uint32_t m_ID = 0;

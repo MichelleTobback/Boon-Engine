@@ -1,4 +1,5 @@
 #include "Renderer/SceneRenderer.h"
+#include "Renderer/Canvas2D.h"
 #include "Renderer/Renderer.h"
 #include "Renderer/VertexInput.h"
 #include "Renderer/Shader.h"
@@ -80,6 +81,16 @@ Boon::SceneRenderer::~SceneRenderer()
 
 void Boon::SceneRenderer::Render(Camera* camera, TransformComponent* cameraTransform)
 {
+    if (auto* canvas = m_pScene->GetRegistry().ctx().find<Canvas2D>())
+    {
+        if (m_ViewportDirty && m_ViewportWidth > 0 && m_ViewportHeight > 0)
+        {
+            m_pOutputFB->Resize(m_ViewportWidth, m_ViewportHeight);
+            m_ViewportDirty = false;
+        }
+        canvas->Render(*m_pOutputFB);
+        return;
+    }
 	RenderContext context{ *m_pScene, *m_pRenderer2D, *m_pRenderer3D, *m_pObjectUniformBuffer };
 
 	if (m_bPassesDirty)

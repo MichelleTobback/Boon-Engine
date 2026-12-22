@@ -91,6 +91,9 @@ void Boon::SpriteRenderPass::Execute(RenderContext& context)
 
 		QuadRenderItem2D item{};
 		item.Transform = transform.GetWorld();
+		// Back-to-front within a 2D material. Otherwise translucent sprites can
+		// write depth before the lower layers that should be visible through them.
+		item.SortOrder = item.Transform[3].z;
 		item.UV0 = spriteUv.UV;
 		item.UV1 = spriteUv.UV + spriteUv.Size;
 		item.Texture = texture;

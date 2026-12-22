@@ -127,6 +127,7 @@ namespace Boon
             m_Interface->CloseConnection(m_Pending, 0, "Cancelled", false);
             m_Pending = k_HSteamNetConnection_Invalid;
         }
+        m_EarlyDeltas = 0;
         GameNetworkingSockets_Kill();
         m_Interface = nullptr;
         m_pEventBus = nullptr;
@@ -185,6 +186,7 @@ namespace Boon
             return false;
         }
 
+        m_EarlyDeltas = 0;
         m_Pending = hConn;
         BOON_LOG("Connecting to server at: {} : {} ...", ip, port);
         return true;
@@ -238,6 +240,9 @@ namespace Boon
                     m_Connections[connId] = std::move(dc);
                     m_ReverseLookup[hConn] = connId;
 
+                    if (m_EarlyDeltas)
+                        BOON_LOG("Skipped {} unreliable deltas before assignment of client {}. Using join snapshot.", m_EarlyDeltas, connId);
+                    m_EarlyDeltas = 0;
                     BOON_LOG("Client {} Connected to server", connId);
 
                     if (m_OnConnected)
@@ -247,7 +252,14 @@ namespace Boon
                 {
                     if (!m_ReverseLookup.count(hConn))
                     {
-                        BOON_LOG_ERROR("Message from unknown connection!");
+                        // Unordered deltas can overtake reliable AssignID and the
+                        // initial snapshot. Never dispatch or replay them against
+                        // an unassigned scene. NetRepCore rebases at join and every 500 ms.
+                        if (IsClient() && hConn == m_Pending && hConn != k_HSteamNetConnection_Invalid &&
+                            pkt.GetType() == ENetPacketType::Replication && !(msg->m_nFlags & k_nSteamNetworkingSend_Reliable))
+                            ++m_EarlyDeltas;
+                        else
+                            BOON_LOG_ERROR("Message from unknown connection! Handle {} type {}", hConn, int(pkt.GetType()));
                         msg->Release();
                         continue;
                     }

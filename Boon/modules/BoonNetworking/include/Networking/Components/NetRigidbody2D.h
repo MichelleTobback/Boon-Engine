@@ -29,13 +29,13 @@ namespace Boon
 
 		glm::vec2 Velocity;
 
-		int16_t QPosX, QPosY, QPosZ;
-		uint16_t QRotDeg;
-		int16_t QVelX, QVelY;
+		int16_t QPosX{}, QPosY{}, QPosZ{};
+		uint16_t QRotDeg{};
+		int16_t QVelX{}, QVelY{};
 
-		int16_t LastQPosX, LastQPosY, LastQPosZ;
-		uint16_t LastQRotDeg;
-		int16_t LastQVelX, LastQVelY;
+		int16_t LastQPosX{}, LastQPosY{}, LastQPosZ{};
+		uint16_t LastQRotDeg{};
+		int16_t LastQVelX{}, LastQVelY{};
 
 		uint32_t DirtyMask = 0;
 

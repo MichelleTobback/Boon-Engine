@@ -433,3 +433,67 @@ void OpenGLFramebuffer::ClearColorAttachment(uint32_t attachmentIndex, const glm
 
     glClearBufferfv(GL_COLOR, static_cast<GLint>(attachmentIndex), clearValue);
 }
+
+bool OpenGLFramebuffer::BindColor(uint32_t index, uint32_t slot) const
+{
+    if (m_Desc.Samples != 1 || index >= m_ColorAttachments.size()) return false;
+    GLint draw = 0, active = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    if (GLuint(draw) == m_ID) return false;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glActiveTexture(GL_TEXTURE0 + slot);
+    glBindTexture(GL_TEXTURE_2D, m_ColorAttachments[index]);
+    glActiveTexture(active);
+    return true;
+}
+
+glm::ivec4 OpenGLFramebuffer::PresentPixels(int w, int h) const
+{
+    if (w <= 0 || h <= 0 || m_ColorAttachments.empty() || m_Desc.Samples != 1) return {};
+    int sw = int(m_Desc.Width), sh = int(m_Desc.Height);
+    if (!sw || !sh) return {};
+    int scale = std::min(w / sw, h / sh);
+    float fit = scale ? float(scale) : std::min(float(w) / sw, float(h) / sh);
+    int dw = int(sw * fit), dh = int(sh * fit), x = (w - dw) / 2, y = (h - dh) / 2;
+    GLint draw, read;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    const GLfloat black[4] = {0,0,0,1};
+    glClearBufferfv(GL_COLOR, 0, black);
+    glBlitFramebuffer(0,0,sw,sh,x,y,x+dw,y+dh,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+    return {x,y,dw,dh};
+}
+
+bool OpenGLFramebuffer::CopyPixelsTo(Framebuffer& destination, uint32_t index) const
+{
+    auto* dst = dynamic_cast<OpenGLFramebuffer*>(&destination);
+    if (!dst || dst == this || dst->m_ColorAttachments.size()>4 || m_Desc.Samples != 1 || dst->m_Desc.Samples != 1 ||
+        index >= m_ColorAttachments.size() || index >= dst->m_ColorAttachments.size() ||
+        m_ColorAttachmentDescriptors[index].TextureFormat != dst->m_ColorAttachmentDescriptors[index].TextureFormat)
+        return false;
+    int w = dst->m_Desc.Width, h = dst->m_Desc.Height, sw = m_Desc.Width, sh = m_Desc.Height;
+    if (!w || !h || !sw || !sh) return false;
+    int scale = std::min(w / sw, h / sh);
+    float fit = scale ? float(scale) : std::min(float(w) / sw, float(h) / sh);
+    int dw = int(sw * fit), dh = int(sh * fit), x = (w - dw) / 2, y = (h - dh) / 2;
+    GLint read, draw, previous;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,m_ID);
+    glGetIntegerv(GL_READ_BUFFER,&previous);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,dst->m_ID);
+    glReadBuffer(GL_COLOR_ATTACHMENT0 + index);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0 + index);
+    glBlitFramebuffer(0,0,sw,sh,x,y,x+dw,y+dh,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    glReadBuffer(previous);
+    GLenum buffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
+    glDrawBuffers(GLsizei(dst->m_ColorAttachments.size()),buffers);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);
+    return true;
+}

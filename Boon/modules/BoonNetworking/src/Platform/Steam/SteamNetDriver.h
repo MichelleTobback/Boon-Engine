@@ -76,6 +76,7 @@ namespace Boon
         // ---------------------------------------------------------
         ISteamNetworkingSockets* m_Interface = nullptr;
         HSteamNetConnection m_Pending = k_HSteamNetConnection_Invalid;
+        uint32_t m_EarlyDeltas = 0;
         HSteamListenSocket m_ListenSocket = k_HSteamListenSocket_Invalid;
         HSteamNetPollGroup m_PollGroup = k_HSteamNetPollGroup_Invalid;
         static SteamNetDriver* s_Instance;

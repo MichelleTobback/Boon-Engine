@@ -63,13 +63,13 @@ namespace Boon
 		 */
 		virtual void Unbind() = 0;
 
-		/**
-		 * @brief Resize the framebuffer and its attachments.
-		 *
-		 * @param width New width in pixels.
-		 * @param height New height in pixels.
-		 */
-		virtual void Resize(uint32_t width, uint32_t height) = 0;
+        // Sample a completed, single-sample colour attachment. Bind again after resize.
+        virtual bool BindColor(uint32_t, uint32_t) const { return false; }
+        // Centre a native-pixel view on the drawable. Return the bottom-left destination rectangle.
+        virtual bool CopyPixelsTo(Framebuffer&, uint32_t) const { return false; }
+        virtual glm::ivec4 PresentPixels(int, int) const { return {}; }
+
+        virtual void Resize(uint32_t width, uint32_t height) = 0;
 
 		/**
 		 * @brief Read a pixel value from a color attachment.

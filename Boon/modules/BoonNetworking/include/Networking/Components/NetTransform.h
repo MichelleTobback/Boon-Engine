@@ -1,6 +1,7 @@
 #pragma once
 #include "Networking/NetIdentity.h"
 #include "Core/Boon.h"
+#include "Networking/ReplicationUtils.h"
 #include <glm/glm.hpp>
 
 namespace Boon
@@ -24,13 +25,13 @@ namespace Boon
 			All = 0xFFFFFFFF
 		};
 
-		int16_t QPosX, QPosY, QPosZ;
-		uint16_t QRotDeg;
-		int16_t QScaleX, QScaleY;
+		int16_t QPosX{}, QPosY{}, QPosZ{};
+		uint16_t QRotDeg{};
+		int16_t QScaleX{}, QScaleY{};
 
-		int16_t LastQPosX, LastQPosY, LastQPosZ;
-		uint16_t LastQRotDeg;
-		int16_t LastQScaleX, LastQScaleY;
+		int16_t LastQPosX{}, LastQPosY{}, LastQPosZ{};
+		uint16_t LastQRotDeg{};
+		int16_t LastQScaleX{}, LastQScaleY{};
 
 		uint32_t DirtyMask = 0;
 
@@ -38,6 +39,7 @@ namespace Boon
 
 		void LateUpdate(GameObject gameObject)
 		{
+			using namespace ReplicationUtils;
 			NetIdentity& netId = gameObject.GetComponent<NetIdentity>();
 			TransformComponent& transform = gameObject.GetTransform();
 			if (netId.IsAuthority())

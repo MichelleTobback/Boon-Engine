@@ -33,6 +33,11 @@ OpenGLUniformBuffer::~OpenGLUniformBuffer()
         glDeleteBuffers(1, &m_ID);
 }
 
+void OpenGLUniformBuffer::Bind() const
+{
+    glBindBufferBase(GL_UNIFORM_BUFFER, m_Binding, m_ID);
+}
+
 void OpenGLUniformBuffer::SetData(const void* data, size_t size, uint32_t offset)
 {
     if (!data || size == 0)
@@ -47,6 +52,7 @@ void OpenGLUniformBuffer::SetData(const void* data, size_t size, uint32_t offset
 
     glBindBuffer(GL_UNIFORM_BUFFER, m_ID);
 
+    Bind();
     glBufferSubData(GL_UNIFORM_BUFFER, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(size), data);
 
     glBindBuffer(GL_UNIFORM_BUFFER, 0);

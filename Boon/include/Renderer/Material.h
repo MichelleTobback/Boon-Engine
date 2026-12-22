@@ -41,6 +41,7 @@ namespace Boon
 
 			m_Pipeline->Bind();
 
+			if (m_UniformBuffer) m_UniformBuffer->Bind();
 			if (m_Dirty && m_UniformBuffer && m_Data.Size() > 0)
 			{
 				m_UniformBuffer->SetData(m_Data.Data(), m_Data.Size());

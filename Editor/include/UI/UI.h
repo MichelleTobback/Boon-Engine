@@ -65,6 +65,13 @@ namespace BoonEditor
             PropertyResult result{};
             switch (property.typeId)
             {
+            case BTypeId::String:
+            {
+                auto& field = *reinterpret_cast<std::string*>(static_cast<uint8_t*>(pInstance) + property.offset);
+                const auto label = property.GetMeta("Name").value_or(property.name);
+                result = Field(label, field);
+                break;
+            }
             case BTypeId::Bool:
                 result = BoolProperty(property, pInstance);
                 break;

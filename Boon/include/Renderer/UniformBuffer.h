@@ -26,7 +26,10 @@ namespace Boon
 		 * @param size Number of bytes to copy.
 		 * @param offset Byte offset within the buffer to write to.
 		 */
-		virtual void SetData(const void* data, size_t size, uint32_t offset = 0) = 0;
+		// Restore the indexed binding when alternating views or material instances.
+        virtual void Bind() const {}
+
+        virtual void SetData(const void* data, size_t size, uint32_t offset = 0) = 0;
 
 		template <typename T>
 		void SetValue(const T& data, uint32_t offset = 0)

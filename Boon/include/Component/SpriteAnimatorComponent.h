@@ -22,7 +22,7 @@ namespace Boon
 		void SetClip(std::string_view clip, bool restart = true);
 
 		BPROPERTY(RangeMin="0", RangeMax="10", Slider)
-		int Clip;
+		int Clip = 0;
 		std::shared_ptr<SpriteAtlas> Atlas;
 
 		BPROPERTY()
