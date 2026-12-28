@@ -57,22 +57,20 @@ namespace Boon
 
         T* Get()
         {
-            if (!m_Object.IsValid() || !m_Type)
+            if (!m_Object.IsValid() || !m_Object.HasComponent<T>())
                 return nullptr;
-
-            return reinterpret_cast<T*>(m_Type->getComponent(m_Object));
+            return &m_Object.GetComponent<T>();
         }
 
         void* Raw() const
         {
-            if (!m_Object.IsValid() || !m_Type) return nullptr;
-            if (!m_Type->hasComponent(m_Object)) return nullptr;
-            return m_Type->getComponent(m_Object);
+            GameObject target = Owner();
+            return IsValid() ? &target.GetComponent<T>() : nullptr;
         }
 
-        bool IsValid()
+        bool IsValid() const
         {
-            return m_Object.IsValid() && m_Type && m_Object.HasComponentByClass(m_Type);
+            return m_Object.IsValid() && m_Object.HasComponent<T>();
         }
 	};
 }

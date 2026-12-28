@@ -2,11 +2,33 @@
 #include "EditorCommand.h"
 #include "Scene/Scene.h"
 #include "Scene/GameObject.h"
+#include "Scene/BRef.h"
 
 using namespace Boon;
 
 namespace BoonEditor
 {
+    class SetBRefPropertyCommand final : public EditorCommand
+    {
+    public:
+        SetBRefPropertyCommand(GameObject owner, const BClass* component, size_t offset,
+                               GameObject oldTarget, GameObject newTarget)
+            : m_Owner(owner), m_Component(component), m_Offset(offset), m_Old(oldTarget), m_New(newTarget) {}
+        void Execute() override { Apply(m_New); }
+        void Undo() override { Apply(m_Old); }
+    private:
+        void Apply(GameObject value)
+        {
+            if (!m_Owner.IsValid() || !m_Owner.HasComponentByClass(m_Component)) return;
+            auto* base = static_cast<uint8_t*>(m_Owner.GetComponentByClass(m_Component));
+            reinterpret_cast<BRefBase*>(base + m_Offset)->Set(value.IsValid() ? value : GameObject());
+        }
+        GameObject m_Owner;
+        const BClass* m_Component;
+        size_t m_Offset;
+        GameObject m_Old, m_New;
+    };
+
 	template<typename TComp, typename TValue>
 	class ComponentValueCommand final : public EditorCommand
 	{

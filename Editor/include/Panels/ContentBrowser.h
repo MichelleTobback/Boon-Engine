@@ -1,7 +1,10 @@
-﻿#pragma once
+#pragma once
 #include "Core/BoonEditor.h"
 #include "EditorPanel.h"
 #include "Assets/AssetDatabase.h"
+#include "Assets/AssetDirectoryScanner.h"
+#include "Assets/AssetPreview.h"
+#include "Assets/AssetReferences.h"
 
 #include <string>
 #include <vector>
@@ -13,9 +16,10 @@ namespace BoonEditor
     class ContentBrowser : public EditorPanel
     {
     public:
-        ContentBrowser(EditorContext* pContext, const std::string& name, AssetContext* pAsset);
+        ContentBrowser(EditorContext* pContext, const std::string& name, AssetContext* pAsset, AssetDirectoryScanner& scanner);
 
         virtual void Update() override;
+        AssetHandle ConsumeAssetRelease();
 
     protected:
         virtual void OnRenderUI() override;
@@ -47,6 +51,21 @@ namespace BoonEditor
         char m_SearchBuffer[256];
 
         AssetContext* m_pSelectedAsset;
+        AssetHandle m_PressedAsset{0};
+        AssetDirectoryScanner& m_Scanner;
+        AssetPreview m_Preview;
+        AssetReferences m_References;
+        enum class Action { None, Inspect, Issues, Rename, Delete };
+        Action m_Action = Action::None;
+        bool m_RequestAction = false, m_IsFolder = false;
+        AssetHandle m_Inspected{0};
+        fs::path m_Target;
+        char m_NewName[256]{};
+        std::string m_Feedback;
+        std::vector<std::string> m_UsedBy;
+        void Request(Action action, AssetHandle id = UUID::Null, fs::path folder = {});
+        void DrawActions();
+        void QueueImport(fs::path key, fs::path replacement = {});
 
         std::filesystem::path m_root{};
 

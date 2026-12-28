@@ -32,9 +32,18 @@ function(boon_add_reflected_module)
     get_filename_component(REF_OUTPUT_DIR "${REF_OUTPUT}" DIRECTORY)
     file(MAKE_DIRECTORY "${REF_OUTPUT_DIR}")
 
+    # Regenerate on reflected header edits, including additions and removals.
+    set(scan_headers)
+    foreach(scan_dir IN LISTS REF_SCAN_DIRS)
+        file(GLOB_RECURSE headers CONFIGURE_DEPENDS "${scan_dir}/*.h" "${scan_dir}/*.hpp")
+        list(APPEND scan_headers ${headers})
+    endforeach()
+    set(scan_list "${CMAKE_CURRENT_BINARY_DIR}/${REF_NAME}-reflection-inputs.txt")
+    file(CONFIGURE OUTPUT "${scan_list}" CONTENT "@scan_headers@" @ONLY)
+
     add_custom_command(
         OUTPUT "${REF_OUTPUT}"
-        DEPENDS BClassGenerator ${REF_DEPENDS}
+        DEPENDS BClassGenerator ${REF_DEPENDS} ${scan_headers} "${scan_list}"
         COMMAND $<TARGET_FILE:BClassGenerator>
             ${REFLECT_ARGS}
             --module "${REF_NAME}"

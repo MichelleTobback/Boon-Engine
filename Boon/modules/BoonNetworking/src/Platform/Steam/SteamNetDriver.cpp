@@ -1,4 +1,4 @@
-﻿#include "Platform/Steam/SteamNetDriver.h"
+#include "Platform/Steam/SteamNetDriver.h"
 #include "Networking/NetScene.h"
 
 #include "BoonDebug/Logger.h"
@@ -8,6 +8,13 @@
 #include <steam/steamnetworkingtypes.h>
 
 #include <cstring>
+#include <chrono>
+#include <cstdlib>
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <filesystem>
 
 namespace Boon
 {
@@ -35,6 +42,9 @@ namespace Boon
     {
         if (s_Instance) return false;
         m_Settings = settings;
+        if (const char* v = std::getenv("BOON_NET_RTT_MS")) m_Settings.SimulatedRttMs = (uint32_t)std::strtoul(v, nullptr, 10);
+        if (const char* v = std::getenv("BOON_NET_JITTER_MS")) m_Settings.SimulatedJitterMs = (uint32_t)std::strtoul(v, nullptr, 10);
+        if (const char* v = std::getenv("BOON_NET_LOSS_PERCENT")) m_Settings.SimulatedLossPercent = std::strtof(v, nullptr);
         m_pEventBus = eventBus;
 
         SteamDatagramErrMsg err;
@@ -46,6 +56,30 @@ namespace Boon
 
         m_Interface = SteamNetworkingSockets();
         s_Instance = this;
+        m_Settings.SnapshotRateHz = std::min(120u, settings.SnapshotRateHz);
+        m_ServerTick = 0;
+        m_RemoteTimeMs = m_SnapshotMs = 0;
+        m_RttMs = m_In = m_Out = m_Loss = 0;
+        m_Baseline = false;
+        m_Start = m_LastPump = m_ReportAt = m_MeasureFrom = Clock::now();
+        m_BytesIn = m_BytesOut = 0;
+
+        // GNS applies impairment below reliable delivery. Each endpoint adds
+        // half the requested round trip, so RPC retransmits are exercised too.
+        auto* utils = SteamNetworkingUtils();
+        const float jitter = float(std::min(m_Settings.SimulatedJitterMs, 250u));
+        const float loss = std::isfinite(m_Settings.SimulatedLossPercent) ?
+            std::clamp(m_Settings.SimulatedLossPercent, 0.f, 100.f) : 0.f;
+        if (!utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send, std::min(2000u, m_Settings.SimulatedRttMs) / 2) ||
+            !utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send, loss) ||
+            !utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Send_Avg, jitter) ||
+            !utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Send_Max, jitter * 3.f) ||
+            !utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Send_Pct, jitter ? 100.f : 0.f))
+        {
+            BOON_LOG_ERROR("Transport rejected network simulation settings");
+            Shutdown();
+            return false;
+        }
 
         // Create poll group
         m_PollGroup = m_Interface->CreatePollGroup();
@@ -149,9 +183,29 @@ namespace Boon
         if (s_Instance != this)
             return;
 
+        const auto now = Clock::now();
+        if (IsServer() && GetSnapshotRate())
+        {
+            // Fixed wire cadence, independent of render and physics frequency.
+            // Skip missed slots during stalls instead of repeating obsolete poses.
+            const auto elapsed = std::chrono::duration<double>(now - m_Start).count();
+            m_ServerTick = uint32_t(uint64_t(elapsed * GetSnapshotRate()) + 1);
+            m_RemoteTimeMs = m_SnapshotMs = elapsed * 1000;
+        }
+        else if (IsClient() && m_ServerTick)
+            m_RemoteTimeMs += std::chrono::duration<double, std::milli>(now - m_LastPump).count();
+        m_LastPump = now;
         m_Interface->RunCallbacks();
         ProcessIncomingMessages();
-        UpdateConnections();
+        if (now >= m_ReportAt)
+        {
+            UpdateConnections();
+#ifdef BOON_PLATFORM_WINDOWS
+            if (const auto* file = _wgetenv(L"BOON_NET_STATS_PATH"); file && *file)
+                std::ofstream(std::filesystem::path(file)) << GetNetworkStatus() << '\n';
+#endif
+            m_ReportAt = now + std::chrono::milliseconds(250);
+        }
 
         if (m_Scene)
             m_Scene->Update();
@@ -217,6 +271,7 @@ namespace Boon
                 ISteamNetworkingMessage* msg = msgs[i];
                 HSteamNetConnection hConn = msg->m_conn;
 
+                m_BytesIn += msg->m_cbSize;
                 // Wrap in NetPacket
                 NetPacket pkt((uint8_t*)msg->m_pData, msg->m_cbSize);
 
@@ -264,6 +319,12 @@ namespace Boon
                         continue;
                     }
 
+                    if (IsClient() && pkt.GetType() == ENetPacketType::Replication &&
+                        !m_Baseline && !(msg->m_nFlags & k_nSteamNetworkingSend_Reliable))
+                    {
+                        msg->Release();
+                        continue;
+                    }
                     uint64_t connId = m_ReverseLookup[hConn];
                     NetConnection* conn = m_Connections[connId].conn.get();
 
@@ -323,8 +384,17 @@ namespace Boon
             m_OnConnected(m_Connections[connId].conn.get());
     }
 
+    void SteamNetDriver::Disconnect()
+    {
+        if (!IsClient() || !IsRunning()) return;
+        const auto it = m_Connections.find(m_LocalConnectionId);
+        if (it != m_Connections.end()) OnDisconnected(it->second.hConn);
+        else if (m_Pending != k_HSteamNetConnection_Invalid) OnDisconnected(m_Pending);
+    }
+
     void SteamNetDriver::OnDisconnected(HSteamNetConnection hConn)
     {
+        if (!m_ReverseLookup.count(hConn) && hConn != m_Pending) return;
         if (m_ReverseLookup.count(hConn))
         {
             uint64_t id = m_ReverseLookup[hConn];
@@ -351,13 +421,14 @@ namespace Boon
 
     void SteamNetDriver::Send(HSteamNetConnection hConn, NetPacket& pkt, bool reliable)
     {
-        m_Interface->SendMessageToConnection(
+        const auto result = m_Interface->SendMessageToConnection(
             hConn,
             pkt.RawData(),
             (uint32_t)pkt.RawSize(),
             reliable ? k_nSteamNetworkingSend_Reliable : k_nSteamNetworkingSend_Unreliable,
             nullptr
         );
+        if (result == k_EResultOK) m_BytesOut += pkt.RawSize();
     }
 
     // -------------------------------------------------------------------------
@@ -434,13 +505,7 @@ namespace Boon
     {
         for (auto& [id, dc] : m_Connections)
         {
-            m_Interface->SendMessageToConnection(
-                dc.hConn,
-                pkt.RawData(),
-                (uint32_t)pkt.RawSize(),
-                reliable ? k_nSteamNetworkingSend_Reliable : k_nSteamNetworkingSend_Unreliable,
-                nullptr
-            );
+            Send(dc.hConn, pkt, reliable);
         }
     }
 
@@ -453,13 +518,7 @@ namespace Boon
         if (it == m_Connections.end())
             return;
 
-        m_Interface->SendMessageToConnection(
-            it->second.hConn,
-            pkt.RawData(),
-            (uint32_t)pkt.RawSize(),
-            reliable ? k_nSteamNetworkingSend_Reliable : k_nSteamNetworkingSend_Unreliable,
-            nullptr
-        );
+        Send(it->second.hConn, pkt, reliable);
     }
 
     // -------------------------------------------------------------------------
@@ -487,17 +546,47 @@ namespace Boon
         return (uint32_t)m_Connections.size();
     }
 
+    void SteamNetDriver::AcceptSnapshot(uint32_t tick, uint8_t rate)
+    {
+        const double sample = rate ? (tick - 1) * 1000.0 / rate :
+            std::chrono::duration<double, std::milli>(m_LastPump - m_Start).count();
+        const double estimate = sample + m_RttMs * .5;
+        const double error = estimate - m_RemoteTimeMs;
+        if (!m_Baseline || std::abs(error) > 500)
+            m_RemoteTimeMs = estimate;
+        else
+            m_RemoteTimeMs += std::clamp(error * .1, -2., 2.);
+        m_SnapshotMs = sample;
+        m_ServerTick = tick;
+        m_Baseline = true;
+    }
+
+    std::string SteamNetDriver::GetNetworkStatus() const
+    {
+        return std::format("Peers {} | Tick {} | RTT {:.0f} ms | In {:.1f} KB/s | Out {:.1f} KB/s | Loss est. {:.1f}%",
+            m_Connections.size(), m_ServerTick, m_RttMs, m_In / 1000.f, m_Out / 1000.f, m_Loss);
+    }
+
     void SteamNetDriver::UpdateConnections()
     {
-        for (auto& connection : m_Connections)
+        const float seconds = std::chrono::duration<float>(m_LastPump - m_MeasureFrom).count();
+        if (seconds > .01f)
         {
-            SteamNetConnectionRealTimeStatus_t status;
-
-            if (m_Interface->GetConnectionRealTimeStatus(connection.second.hConn, &status, 0, nullptr) == k_EResultOK)
-            {
-                int ping = status.m_nPing;
-                connection.second.conn->SetPing((float)ping);
-            }
+            m_In = float(m_BytesIn) / seconds;
+            m_Out = float(m_BytesOut) / seconds;
+            m_BytesIn = m_BytesOut = 0;
+            m_MeasureFrom = m_LastPump;
+        }
+        m_RttMs = m_Loss = 0;
+        for (auto& [id, peer] : m_Connections)
+        {
+            SteamNetConnectionRealTimeStatus_t status{};
+            if (m_Interface->GetConnectionRealTimeStatus(peer.hConn, &status, 0, nullptr) != k_EResultOK) continue;
+            const float ping = std::max(0.f, float(status.m_nPing));
+            peer.conn->SetPing(ping);
+            m_RttMs = std::max(m_RttMs, ping);
+            if (status.m_flConnectionQualityLocal >= 0)
+                m_Loss = std::max(m_Loss, 100.f * (1.f - status.m_flConnectionQualityLocal));
         }
     }
 

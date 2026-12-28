@@ -48,10 +48,12 @@ void Renderer::Clear()
     Cmd().Clear();
 }
 
-void Renderer::DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount)
+void Renderer::DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount, uint32_t firstIndex, uint32_t instanceCount)
 {
-    Cmd().DrawIndexed(vertexInput, indexCount);
+    Cmd().DrawIndexed(vertexInput, indexCount, firstIndex, instanceCount);
 }
+float Renderer::BeginGpuTimer() { return Cmd().BeginGpuTimer(); }
+void Renderer::EndGpuTimer() { Cmd().EndGpuTimer(); }
 
 void Renderer::DrawArrays(const std::shared_ptr<VertexInput>& vertexInput, uint32_t vertexCount)
 {

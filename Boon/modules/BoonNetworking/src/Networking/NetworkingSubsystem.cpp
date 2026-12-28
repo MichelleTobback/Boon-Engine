@@ -99,6 +99,8 @@ void NetworkingSubsystem::OnConnected(NetConnection* pConnection)
 
 void NetworkingSubsystem::OnDisconnected(NetConnection* pConnection)
 {
+	if (auto scene = m_NetScene.lock())
+		scene->OnConnectionLost(pConnection->GetId());
 	m_pEngineContext->EventBus->Dispatch(Boon::NetConnectionEvent(pConnection->GetId(), Boon::ENetConnectionState::Disconnected));
 }
 

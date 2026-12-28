@@ -1,4 +1,6 @@
 #include "Scene/Scene.h"
+#include "Audio/SpatialAudio.h"
+#include "Component/BoneAttachmentComponent.h"
 #include "Scene/GameObject.h"
 
 #include "Component/SceneComponent.h"
@@ -92,6 +94,7 @@ void Boon::Scene::Awake()
 	m_pECSlifecycle->AwakeAll();
 
 	m_Physics2D.Begin(this);
+	m_Physics3D.Begin();
 }
 
 void Boon::Scene::Sleep()
@@ -101,6 +104,8 @@ void Boon::Scene::Sleep()
 
 	m_pECSlifecycle->OnEndPlayAll();
 	m_Physics2D.End(this);
+	m_Audio.reset();
+	m_Physics3D.End();
 	m_Running = false;
 }
 
@@ -116,6 +121,7 @@ void Boon::Scene::FixedUpdate()
 {
 	m_pECSlifecycle->FixedUpdateAll();
 	m_Physics2D.Step(this);
+	m_Physics3D.Step();
 }
 
 void Boon::Scene::OnUpdate()
@@ -127,6 +133,8 @@ void Boon::Scene::OnUpdate()
 void Boon::Scene::LateUpdate()
 {
 	m_pECSlifecycle->LateUpdateAll();
+	if (m_Running) BoneAttachmentComponent::UpdateAll(*this);
+	if (m_Running) SpatialAudio::UpdateScene(*this, m_Audio);
 }
 
 void Boon::Scene::EndUpdate()
@@ -139,8 +147,12 @@ void Boon::Scene::EndUpdate()
 		auto it = m_EntityMap.find(uuid);
 		if (it != m_EntityMap.end())
 		{
-			GameObject(it->second, this).DetachFromParent();
-			m_Registry.destroy(it->second);
+			GameObject removed(it->second, this);
+			for (auto child : removed.GetChildren())
+				if (child.IsValid()) child.DetachFromParent();
+			removed.DetachFromParent();
+			m_Physics3D.Remove(it->second);
+			m_Registry.destroy(removed);
 			m_EntityMap.erase(uuid);
 		}
 		m_ObjectsPendingDestroy.pop();

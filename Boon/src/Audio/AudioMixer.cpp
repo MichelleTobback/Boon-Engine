@@ -21,7 +21,7 @@ namespace Boon
             size_t cursor = 0;
             Bus bus{};
             bool loop = false, stopping = false;
-            float gain = 0, target = 0, pan = 0;
+            float gain = 0, target = 0, pan = 0, lp = 0, lpTarget = 0;
             int ramp = 0;
             void Set(float volume, float seconds)
             {
@@ -35,6 +35,22 @@ namespace Boon
         std::array<Channel,32> channels{};
         Voice next = 0;
         float master = 1, ambience = 1, effects = 1;
+        // Four unequal feedback delay lines. The feedback gain is derived
+        // from the round-trip length and requested time to decay by 60 dB.
+        struct Delay
+        {
+            std::array<float, 1093> samples{};
+            size_t length, cursor = 0;
+            float feedback = 0;
+            float Read() const { return samples[cursor]; }
+            void Write(float input)
+            {
+                samples[cursor] = input;
+                cursor = (cursor + 1) % length;
+            }
+        };
+        std::array<Delay, 4> room{{{{}, 631}, {{}, 743}, {{}, 887}, {{}, 1093}}};
+        float reverbSend = 0, reverbDecay = 0, currentSend = 0;
 #ifdef _WIN32
         HWAVEOUT device = nullptr;
         struct Block { WAVEHDR header{}; int16_t pcm[1024]{}; };
@@ -141,7 +157,42 @@ namespace Boon
             }
     }
 
-    void AudioMixer::StopAll() { data->channels = {}; }
+    void AudioMixer::StopAll()
+    {
+        data->channels = {};
+        for (auto& line : data->room)
+        {
+            line.samples.fill(0);
+            line.cursor = 0;
+        }
+        data->currentSend = 0;
+    }
+
+    void AudioMixer::SetOcclusion(Voice id, float amount)
+    {
+        for (auto& c : data->channels)
+            if (c.clip && c.id == id) c.lpTarget = std::clamp(amount, 0.f, 1.f);
+    }
+
+    bool AudioMixer::IsPlaying(Voice id) const
+    {
+        for (const auto& c : data->channels)
+            if (c.clip && c.id == id) return true;
+        return false;
+    }
+
+    void AudioMixer::SetReverb(float send, float decaySeconds)
+    {
+        data->reverbSend = std::clamp(send, 0.f, 1.f);
+        decaySeconds = std::clamp(decaySeconds, .05f, 10.f);
+        if (decaySeconds == data->reverbDecay) return;
+        data->reverbDecay = decaySeconds;
+        for (auto& line : data->room)
+            line.feedback = std::pow(.001f, float(line.length) / (SampleRate * decaySeconds));
+    }
+
+    float AudioMixer::ReverbSend() const { return data->reverbSend; }
+    float AudioMixer::ReverbDecay() const { return data->reverbDecay; }
 
     void AudioMixer::Render(int16_t* output, int samples) { Mix(output,samples,false); }
     void AudioMixer::RenderStereo(int16_t* output, int frames) { Mix(output,frames,true); }
@@ -159,12 +210,26 @@ namespace Boon
                     c.gain += (c.target-c.gain)/c.ramp;
                     --c.ramp;
                 }
-                float sample = (*c.clip)[c.cursor++] * c.gain * (c.bus == Bus::Ambience ? data->ambience : data->effects);
+                float raw = (*c.clip)[c.cursor++] * c.gain * (c.bus == Bus::Ambience ? data->ambience : data->effects);
+                // The filter state contains only audio. A silent input cannot
+                // acquire a DC offset when the occlusion control changes.
+                const float sample = raw + c.lpTarget * .86f * (c.lp - raw);
+                c.lp = sample;
                 left += sample*(stereo ? 1-std::max(0.f,c.pan) : 1);
                 right += sample*(1+std::min(0.f,c.pan));
                 if (c.cursor == c.clip->size()) c.cursor = 0;
                 if ((!c.cursor && !c.loop) || (c.stopping && !c.ramp)) c = {};
             }
+            data->currentSend += (data->reverbSend - data->currentSend) * .004f;
+            auto& room = data->room;
+            const float a = room[0].Read(), b = room[1].Read();
+            const float c = room[2].Read(), d = room[3].Read();
+            const float input = (left + (stereo ? right : left)) * .25f * data->currentSend;
+            // Orthonormal feedback scatters the return across all four delays.
+            const float sum = .5f * (a + b + c + d);
+            for (auto& line : room) line.Write(input + (line.Read() - sum) * line.feedback);
+            left += a + c;
+            right += b + d;
             *output++ = int16_t(std::clamp(left*data->master,-1.f,1.f)*32767.f);
             if (stereo) *output++ = int16_t(std::clamp(right*data->master,-1.f,1.f)*32767.f);
         }

@@ -108,6 +108,10 @@ void Boon::Application::Initialize(std::shared_ptr<AppState>&& pState)
 
 	m_pAssets = std::make_unique<AssetLibrary>(m_Desc.AssetsRoot);
 	m_pAssets->LoadManifest("AssetManifest.json");
+	ServiceLocator::Register<AssetRefResolver::ResolveFn>() =
+		[library = m_pAssets.get()](AssetHandle handle, AssetType type) {
+			return library->ResolveUntyped(handle, type);
+		};
 	m_pScenes = std::make_unique<SceneManager>(&m_Context);
 
 	m_pScenes->AddSystem<InputSystem>();

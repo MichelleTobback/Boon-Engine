@@ -1,3 +1,4 @@
+#include "Component/SceneComponent.h"
 #include <Renderer/Passes/RenderPass2D.h>
 #include <Renderer/Shader.h>
 #include <Renderer/Renderer2D.h>
@@ -72,6 +73,8 @@ void Boon::SpriteRenderPass::Execute(RenderContext& context)
 
 	for (auto gameObject : group)
 	{
+            if (context.EditorVisibility && context.Scene.GetRegistry().get<SceneComponent>(gameObject)
+                .HasFlagInHierarchy(SceneComponent::Hidden)) continue;
 		auto [transform, sprite] =
 			group.get<TransformComponent, SpriteRendererComponent>(gameObject);
 
@@ -123,6 +126,8 @@ void Boon::TextureRenderPass::Execute(RenderContext& context)
 
 	for (auto gameObject : group)
 	{
+            if (context.EditorVisibility && context.Scene.GetRegistry().get<SceneComponent>(gameObject)
+                .HasFlagInHierarchy(SceneComponent::Hidden)) continue;
 		auto [transform, tc] =
 			group.get<TransformComponent, TextureRendererComponent>(gameObject);
 
@@ -164,6 +169,8 @@ void Boon::TilemapRenderPass::Execute(RenderContext& context)
 
 	for (auto gameObject : group)
 	{
+            if (context.EditorVisibility && context.Scene.GetRegistry().get<SceneComponent>(gameObject)
+                .HasFlagInHierarchy(SceneComponent::Hidden)) continue;
 		auto [transform, tilemap] =
 			group.get<TransformComponent, TilemapRendererComponent>(gameObject);
 

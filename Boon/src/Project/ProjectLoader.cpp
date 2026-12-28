@@ -80,6 +80,7 @@ namespace Boon
     void from_json(const json& j, NetworkSettings& n)
     {
         if (j.contains("DriverMode")) j.at("DriverMode").get_to(n.NetMode);
+        if (j.contains("SnapshotRateHz")) j.at("SnapshotRateHz").get_to(n.SnapshotRateHz);
     }
 
     void to_json(json& j, const NetworkSettings& n)
@@ -87,6 +88,7 @@ namespace Boon
         j = json{
             { "DriverMode", n.NetMode }
         };
+        if (n.SnapshotRateHz) j["SnapshotRateHz"] = n.SnapshotRateHz;
     }
 
     void from_json(const json& j, RuntimeConfig& r)

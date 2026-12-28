@@ -51,6 +51,12 @@ namespace Boon
                 ? (root.runtimeRoot / "AssetManifest.json").lexically_normal()
                 : manifestPath.lexically_normal();
 
+            AssetManifest existing;
+            if (existing.LoadFromFile(root.manifestPath))
+                for (const auto& [id, entry] : existing.GetAll())
+                    if (std::filesystem::is_regular_file(root.runtimeRoot / entry.runtimePath) ||
+                        std::filesystem::is_regular_file(root.sourceRoot / entry.logicalPath))
+                        m_MetaRootIndex.try_emplace(id, m_Roots.size());
             m_Roots.push_back(root);
             return m_Roots.size() - 1;
         }
@@ -58,6 +64,7 @@ namespace Boon
         void ClearAssetRoots()
         {
             m_Roots.clear();
+            m_MetaRootIndex.clear();
         }
 
         const std::vector<AssetRoot>& GetAssetRoots() const
@@ -73,6 +80,7 @@ namespace Boon
 
             const AssetType type = AssetTraits<typename TImporter::AssetType>::Type;
             auto importer = std::make_unique<TImporter>();
+            if constexpr (requires { importer->SetRegistry(this); }) importer->SetRegistry(this);
 
             for (const std::string& ext : importer->GetExtensions())
                 m_ExtensionsToType[NormalizeExtension(ext)] = type;
@@ -150,14 +158,14 @@ namespace Boon
             return meta;
         }
 
-        void WriteMeta(const std::filesystem::path& filepath, const AssetMeta& meta) const
+        bool WriteMeta(const std::filesystem::path& filepath, const AssetMeta& meta) const
         {
             const std::filesystem::path metaPath = GetMetaPath(filepath);
             std::filesystem::create_directories(metaPath.parent_path());
 
-            std::ofstream outputFile(metaPath, std::ios::trunc);
-            if (!outputFile)
-                return;
+            const auto temp = metaPath.string() + "." + std::to_string(UUID()) + ".tmp";
+            std::ofstream outputFile(temp, std::ios::trunc);
+            if (!outputFile) return false;
 
             nlohmann::json json{};
             json["uuid"] = static_cast<uint64_t>(meta.uuid);
@@ -173,6 +181,15 @@ namespace Boon
             json["dependencies"] = dependencies;
 
             outputFile << json.dump(4);
+            outputFile.close();
+            std::error_code ec;
+            if (outputFile)
+            {
+                std::filesystem::rename(temp, metaPath, ec);
+                if (!ec) return true;
+            }
+            std::filesystem::remove(temp, ec);
+            return false;
         }
 
         static std::filesystem::path ToRuntimePath(const std::filesystem::path& logicalPath, UUID uuid)
@@ -203,13 +220,26 @@ namespace Boon
             if (!importer)
                 return {};
 
-            if (!importer->ImportToBAsset(*m_pAssetLibrary, resolved.SourcePath, resolved.OutputPath, meta))
+            // An importer may partially write output before discovering a bad source.
+            // Publish only a completed file. The previous cook remains usable on failure.
+            struct PendingFile
+            {
+                std::filesystem::path path;
+                ~PendingFile() { std::error_code ec; std::filesystem::remove(path, ec); }
+            } pending{resolved.OutputPath.string() + "." + std::to_string(UUID()) + ".tmp"};
+            if (!importer->ImportToBAsset(*m_pAssetLibrary, resolved.SourcePath, pending.path, meta) ||
+                !std::filesystem::is_regular_file(pending.path))
                 return {};
 
-            WriteMeta(resolved.SourcePath, meta);
+            if (!WriteMeta(resolved.SourcePath, meta)) return {};
+            std::error_code ec;
+            std::filesystem::rename(pending.path, resolved.OutputPath, ec);
+            if (ec) return {};
 
             m_MetaRootIndex[meta.uuid] = resolved.RootIndex;
 
+            // AssetRefs resolve by handle on use. Evict old cooked data on reimport.
+            m_pAssetLibrary->Invalidate(meta.uuid);
             m_pAssetLibrary->RegisterMeta(meta);
 
             SaveManifestForRoot(resolved.RootIndex);
@@ -256,7 +286,7 @@ namespace Boon
                 meta = LoadMeta(resolved.SourcePath);
             else
             {
-                meta.uuid = UUID();
+                meta.uuid = resolved.uuid;
                 meta.type = typeIt->second;
                 meta.settings = {};
             }
@@ -323,6 +353,11 @@ namespace Boon
             out.SourcePath = sourcePath;
             out.LogicalPath = logicalPath.lexically_normal();
             out.RuntimePath = ToRuntimePath(out.LogicalPath, uuid);
+            // A source rename keeps its existing UUID-qualified cook, including after restart.
+            const auto suffix = "_" + std::to_string(uuid) + ".basset";
+            if (existingMeta.runtimePath.parent_path() == "Assets" &&
+                existingMeta.runtimePath.filename().string().ends_with(suffix))
+                out.RuntimePath = existingMeta.runtimePath;
             out.OutputPath = (root.runtimeRoot / out.RuntimePath).lexically_normal();
 
             return true;
@@ -355,7 +390,7 @@ namespace Boon
             for (const auto& [handle, meta] : m_pAssetLibrary->GetRegistry().GetAll())
             {
                 auto rootIt = m_MetaRootIndex.find(handle);
-                if (rootIt != m_MetaRootIndex.end() && rootIt->second != rootIndex)
+                if (rootIt == m_MetaRootIndex.end() || rootIt->second != rootIndex)
                     continue;
 
                 manifest.Add(meta);

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstring>
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 namespace Boon
@@ -24,7 +25,7 @@ namespace Boon
 			AssetLibrary& assetLib,
 			const std::filesystem::path& sourcePath,
 			const std::filesystem::path& exportPath,
-			const AssetMeta& meta) override
+			AssetMeta& meta) override try
 		{
 			std::ifstream file(sourcePath);
 			if (!file)
@@ -41,6 +42,23 @@ namespace Boon
 			asset.SetBlendMode(StringToBlend(j.value("blend", "Alpha")));
 			asset.SetDepthMode(StringToDepth(j.value("depth", "ReadWrite")));
 			asset.SetCullMode(StringToCull(j.value("cull", "None")));
+
+			meta.dependencies.clear();
+            if (asset.GetShader().IsValid()) meta.dependencies.push_back(asset.GetShader());
+            if (j.contains("pbr"))
+            {
+                const auto& src = j.at("pbr");
+                MaterialAsset::PBRParameters p;
+                if (src.contains("baseColor"))
+                    for (int i = 0; i < 4; ++i) p.BaseColor[i] = src.at("baseColor").at(i).get<float>();
+                if (src.contains("emissive"))
+                    for (int i = 0; i < 3; ++i) p.Emissive[i] = src.at("emissive").at(i).get<float>();
+                p.Metallic = std::clamp(src.value("metallic", p.Metallic), 0.f, 1.f);
+                p.Roughness = std::clamp(src.value("roughness", p.Roughness), 0.f, 1.f);
+                p.NormalScale = src.value("normalScale", p.NormalScale);
+                p.AlphaCutoff = std::clamp(src.value("alphaCutoff", p.AlphaCutoff), -1.f, 1.f);
+                asset.SetPBR(p);
+            }
 
 			if (j.contains("data") && j["data"].is_array())
 			{
@@ -61,13 +79,24 @@ namespace Boon
 					const uint32_t slot = tex.value("slot", 0u);
 
 					if (!name.empty())
-						asset.AddTexture(name, textureHandle, slot);
+						{
+                            asset.AddTexture(name, textureHandle, slot);
+                            if (textureHandle.IsValid() && std::find(meta.dependencies.begin(),
+                                meta.dependencies.end(), textureHandle) == meta.dependencies.end())
+                                meta.dependencies.push_back(textureHandle);
+                        }
 				}
 			}
 
 			Buffer payload = AssetSerializer<MaterialAsset>::Serialize(&asset);
 			return BAssetFile::Write(exportPath, meta, payload);
 		}
+
+        catch (const nlohmann::json::exception& error)
+        {
+            BOON_LOG_ERROR("Invalid material {}: {}", sourcePath.string(), error.what());
+            return false;
+        }
 
 		bool ExportToFile(const std::filesystem::path& filePath, Asset* asset) override
 		{
@@ -83,6 +112,16 @@ namespace Boon
 			j["depth"] = DepthToString(material->GetDepthMode());
 			j["cull"] = CullToString(material->GetCullMode());
 
+			if (material->GetPBR())
+            {
+                const auto& p = *material->GetPBR();
+                j["pbr"] = {
+                    {"baseColor", {p.BaseColor.r, p.BaseColor.g, p.BaseColor.b, p.BaseColor.a}},
+                    {"emissive", {p.Emissive.r, p.Emissive.g, p.Emissive.b}},
+                    {"metallic", p.Metallic}, {"roughness", p.Roughness}, {"normalScale", p.NormalScale},
+                    {"alphaCutoff", p.AlphaCutoff}
+                };
+            }
 			j["data"] = nlohmann::json::array();
 
 			const Buffer& data = material->GetData();

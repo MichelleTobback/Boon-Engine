@@ -36,7 +36,7 @@ namespace Boon
 
 			Forward = 1 << 3,
 			Up = 1 << 4,
-			Right = 1 << 4,
+			Right = 1 << 6,
 
 			World = 1 << 5,
 
@@ -107,7 +107,7 @@ namespace Boon
 		glm::vec3 m_LocalPosition{};
 		glm::vec3 m_WorldPosition{};
 
-		glm::quat m_LocalRotQ{};
+		glm::quat m_LocalRotQ{1.f, 0.f, 0.f, 0.f};
 		glm::quat m_WorldRotQ{};
 
 		BPROPERTY(HideInInspector)
@@ -127,6 +127,6 @@ namespace Boon
 		friend class GameObject;
 		friend class SceneComponent;
 		friend class SceneSerializer;
-		SceneComponent* m_Owner;
+		SceneComponent* m_Owner = nullptr;
 	};
 }

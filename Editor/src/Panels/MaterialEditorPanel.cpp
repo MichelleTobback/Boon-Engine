@@ -228,6 +228,26 @@ namespace BoonEditor
 	void MaterialEditorPanel::RenderMaterialData(MaterialAsset& material)
 	{
 		SectionHeader("Material Data");
+        bool enabled = material.GetPBR().has_value();
+        if (ImGui::Checkbox("PBR (Mesh shader)", &enabled))
+        {
+            if (enabled) material.SetPBR(MaterialAsset::PBRParameters{});
+            else material.SetPBR(std::nullopt);
+        }
+        if (enabled)
+        {
+            auto p = *material.GetPBR();
+            bool changed = ImGui::ColorEdit4("Base color", &p.BaseColor.x);
+            changed |= ImGui::SliderFloat("Metallic", &p.Metallic, 0.f, 1.f);
+            changed |= ImGui::SliderFloat("Roughness", &p.Roughness, 0.f, 1.f);
+            changed |= ImGui::SliderFloat("Normal scale", &p.NormalScale, 0.f, 3.f);
+            bool alphaMask = p.AlphaCutoff >= 0.f;
+            if (ImGui::Checkbox("Alpha mask", &alphaMask)) { p.AlphaCutoff = alphaMask ? .5f : -1.f; changed = true; }
+            if (alphaMask) changed |= ImGui::SliderFloat("Alpha cutoff", &p.AlphaCutoff, 0.f, 1.f);
+            changed |= ImGui::ColorEdit3("Emission", &p.Emissive.x, ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_Float);
+            if (changed) material.SetPBR(p);
+            return;
+        }
 
 		Buffer data = material.GetData();
 
@@ -278,6 +298,25 @@ namespace BoonEditor
 	void MaterialEditorPanel::RenderTextureBindings(MaterialAsset& material)
 	{
 		SectionHeader("Textures");
+        if (material.GetPBR())
+        {
+            for (uint32_t slot = 0; slot < std::size(MaterialAsset::Maps); ++slot)
+            {
+                const auto* name = MaterialAsset::Maps[slot];
+                const auto& bindings = material.GetTextures();
+                size_t index = 0;
+                while (index < bindings.size() && bindings[index].Name != name) ++index;
+                AssetHandle handle = index < bindings.size() ? bindings[index].TextureHandle : UUID::Null;
+                ImGui::PushID(int(slot));
+                if (UI::AssetRef(name + 2, handle, AssetType::Texture))
+                {
+                    if (index == bindings.size()) material.AddTexture(name, handle, slot);
+                    else material.SetTextureBinding(index, name, handle, slot);
+                }
+                ImGui::PopID();
+            }
+            return;
+        }
 
 		const auto& textures = material.GetTextures();
 
@@ -341,7 +380,8 @@ namespace BoonEditor
 
 		const Buffer& data = material.GetData();
 
-		if (data.Size() >= sizeof(QuadMaterialData))
+		if (material.GetPBR()) color = material.GetPBR()->BaseColor;
+        else if (data.Size() >= sizeof(QuadMaterialData))
 		{
 			QuadMaterialData quadData{};
 			std::memcpy(&quadData, data.Data(), sizeof(QuadMaterialData));
@@ -363,7 +403,7 @@ namespace BoonEditor
 
 		for (const auto& binding : material.GetTextures())
 		{
-			if (binding.TextureHandle)
+			if (binding.TextureHandle && (!material.GetPBR() || binding.Name == "u_Albedo"))
 			{
 				AssetRef<Texture2DAsset> texRef(binding.TextureHandle);
 				if (texRef.IsValid())

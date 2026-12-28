@@ -27,14 +27,16 @@ namespace Boon
         template<typename T>
         static T* Resolve(AssetHandle handle)
         {
-            if (!s_Resolve || !handle.IsValid())
+            if (!handle.IsValid())
                 return nullptr;
 
-            Asset* asset = s_Resolve(handle, AssetTraits<T>::Type);
+            const auto type = AssetTraits<T>::Type;
+            Asset* asset = s_Resolve ? s_Resolve(handle, type) : ResolveFromHost(handle, type);
             return static_cast<T*>(asset);
         }
 
     private:
+        static Asset* ResolveFromHost(AssetHandle handle, AssetType type);
         inline static ResolveFn s_Resolve = nullptr;
     };
 

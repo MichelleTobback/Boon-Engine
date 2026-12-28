@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <array>
+#include <cstdint>
 
 namespace Boon
 {
@@ -87,6 +88,9 @@ namespace Boon
 		 *	@return Pointer to the Renderer2D instance.
 		 */
 		Renderer2D* GetRenderer2D() const;
+        bool EditorVisibility = false;
+        Renderer3D& GetRenderer3D() { return *m_pRenderer3D; }
+        const Renderer3D& GetRenderer3D() const { return *m_pRenderer3D; }
 
 		std::shared_ptr<Material> GetDefaultQuadMaterial() const { return m_pDefaultQuadMaterial; }
 		std::shared_ptr<Material> GetDefaultTilemapMaterial() const { return m_pDefaultTilemapMaterial; }
@@ -115,6 +119,7 @@ namespace Boon
 		Scene* m_pScene;
 
 		int m_ViewportWidth, m_ViewportHeight;
+        uint64_t m_FrameNumber = 0;
 		bool m_ViewportDirty{ false };
 	};
 }

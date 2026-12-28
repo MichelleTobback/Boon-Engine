@@ -1,4 +1,10 @@
+#include "Core/PrefabEditing.h"
+#include <Scene/Prefab.h>
 #include "Panels/ScenePanel.h"
+#include <Core/EditorContext.h>
+#include <Command/EditorCommandQueue.h>
+#include <Scene/SceneSerializer.h>
+#include <imgui_internal.h>
 
 #include <Component/UUIDComponent.h>
 #include <Component/NameComponent.h>
@@ -6,6 +12,8 @@
 #include <Component/SpriteRendererComponent.h>
 #include <Component/CameraComponent.h>
 #include <Component/Rigidbody2D.h>
+#include <Component/MeshRendererComponent.h>
+#include <Component/Light3DComponent.h>
 
 #include <UI/IconsFontAwesome7.h>
 
@@ -48,6 +56,73 @@ ScenePanel::ScenePanel(
 	, m_pSceneContext{ pScene }
 	, m_pSelectionContext{ pSelectedGameObject }
 {
+    m_pSelectionContext->AddOnContextChangedCallback([this](GameObject& selected) {
+	        m_Selected.clear();
+        for (auto object : SceneEditing::Selected(m_pSelectionContext))
+            if (object.IsValid()) m_Selected.insert(object.GetUUID());
+    });
+}
+
+void ScenePanel::Reparent(GameObject object, GameObject parent)
+{
+    if (!object.IsValid() || object == parent) return;
+    if (SceneEditing::Locked(object) || SceneEditing::Locked(parent)) return;
+    auto previous = object.GetParent();
+    if (previous == parent || (!parent.IsValid() && !previous.IsValid())) return;
+    for (auto node = parent; node.IsValid(); node = node.GetParent())
+        if (node == object) return;
+    // Defer link changes until the hierarchy has finished iterating the children.
+    auto apply = [object](GameObject target) mutable {
+        if (!object.IsValid()) return;
+        if (target.IsValid()) object.AttachTo(target, true);
+        else object.DetachFromParent();
+    };
+    SceneEditing::Edit(GetContext(), *m_pSceneContext->Get(), m_pSelectionContext,
+        [=]() mutable { apply(parent); });
+}
+
+void ScenePanel::DeleteSelection()
+{
+    auto* scene = m_pSceneContext->Get();
+    auto selected = SceneEditing::Selected(m_pSelectionContext);
+    if (selected.empty()) return;
+    std::vector<GameObject> doomed;
+    std::function<void(GameObject)> gather = [&](GameObject object) {
+        if (!object.IsValid()) return;
+        doomed.push_back(object);
+        if (object.HasComponent<SceneComponent>())
+            for (auto child : object.GetComponent<SceneComponent>()) gather(child);
+    };
+    for (auto object : selected) {
+        bool covered = false;
+        for (auto parent = object.GetParent(); parent.IsValid(); parent = parent.GetParent())
+            if (std::find_if(selected.begin(), selected.end(), [parent](GameObject x) { return x == parent; }) != selected.end()) { covered = true; break; }
+        if (!covered) gather(object);
+    }
+    if (std::any_of(doomed.begin(), doomed.end(), SceneEditing::Locked)) return;
+    SceneEditing::Edit(GetContext(), *scene, m_pSelectionContext, [this, doomed]() mutable {
+        for (auto it = doomed.rbegin(); it != doomed.rend(); ++it)
+            if (it->IsValid() && !SceneEditing::Locked(*it)) it->Destroy();
+        m_pSelectionContext->Set(GameObject());
+    });
+}
+
+void ScenePanel::DuplicateSelection()
+{
+    auto* scene = m_pSceneContext->Get();
+    auto selection = SceneEditing::Selected(m_pSelectionContext);
+    if (selection.empty() || std::any_of(selection.begin(), selection.end(), SceneEditing::Locked)) return;
+    SceneEditing::Edit(GetContext(), *scene, m_pSelectionContext, [this, scene, selection]() mutable {
+        auto copies = SceneSerializer(*scene).Duplicate(selection);
+        if (copies.empty()) return;
+        bool toggle = false;
+        for (auto obj : copies)
+        {
+            if (std::find(copies.begin(), copies.end(), obj.GetParent()) != copies.end()) continue;
+            SceneEditing::Select(m_pSelectionContext, obj, toggle);
+            toggle = true;
+        }
+    });
 }
 
 void ScenePanel::OnRenderUI()
@@ -118,6 +193,14 @@ void ScenePanel::OnRenderUI()
 			ImGui::EndMenuBar();
 		}
 
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##findScene", "Find object...", m_Filter, sizeof(m_Filter));
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+            ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D))
+            DuplicateSelection();
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+            ImGui::IsKeyPressed(ImGuiKey_Delete)) DeleteSelection();
+
 		ImGui::Separator();
 
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2.0f, 6.0f));
@@ -139,8 +222,9 @@ void ScenePanel::OnRenderUI()
 				ImGui::EndPopup();
 			}
 
-			if (ImGui::BeginDragDropTarget())
-			{
+			if (ImGui::BeginDragDropTargetCustom(ImGui::GetCurrentWindow()->InnerRect, ImGui::GetID("##hierarchyDrop")))
+            {
+                PrefabEditing::Drop(GetContext(), m_pSelectionContext, *m_pSceneContext->Get());
 				if (const ImGuiPayload* payload =
 					ImGui::AcceptDragDropPayload(GameObjectPayloadName))
 				{
@@ -155,7 +239,7 @@ void ScenePanel::OnRenderUI()
 								m_pSceneContext->Get()->GetGameObject(droppedUuid);
 
 							if (droppedObject.IsValid())
-								droppedObject.AttachTo(GameObject(), true);
+								Reparent(droppedObject, GameObject());
 						}
 					}
 				}
@@ -170,12 +254,15 @@ void ScenePanel::OnRenderUI()
 			ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 12.0f);
 			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 4.0f));
 
-			m_pSceneContext->Get()->ForeachGameObject(
-				[this](GameObject obj)
-				{
-					if (obj.IsRoot())
-						DrawGameObjectNode(obj);
-				});
+            // Registry iteration order changes when an undo restores a detached subtree.
+            std::vector<GameObject> rows;
+            m_pSceneContext->Get()->ForeachGameObject([&](GameObject obj) {
+                if (m_Filter[0] || obj.IsRoot()) rows.push_back(obj);
+            });
+            std::sort(rows.begin(), rows.end(), [](GameObject a, GameObject b) {
+                return entt::to_entity(GameObjectID(a)) < entt::to_entity(GameObjectID(b));
+            });
+            for (auto object : rows) DrawGameObjectNode(object);
 
 			ImGui::PopStyleVar(2);
 			ImGui::PopStyleColor(3);
@@ -210,7 +297,8 @@ void ScenePanel::DrawGameObjectNode(GameObject gameObject)
 		: nameComponent.Name;
 
 	SceneComponent& sceneComponent = gameObject.GetComponent<SceneComponent>();
-	const bool hasChildren = sceneComponent.begin() != sceneComponent.end();
+	if (m_Filter[0] && !ImStristr(gameObjectName.c_str(), nullptr, m_Filter, nullptr)) return;
+    const bool hasChildren = !m_Filter[0] && sceneComponent.begin() != sceneComponent.end();
 
 	ImGuiTreeNodeFlags flags =
 		ImGuiTreeNodeFlags_OpenOnArrow |
@@ -219,24 +307,29 @@ void ScenePanel::DrawGameObjectNode(GameObject gameObject)
 	if (!hasChildren)
 		flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
 
-	if (m_pSelectionContext->Get() == gameObject)
+	if (m_Selected.contains(uuid))
 		flags |= ImGuiTreeNodeFlags_Selected;
 
 	ImGui::PushID(static_cast<int>(static_cast<uint64_t>(uuid)));
 
-	const char* icon = GetGameObjectIcon(gameObject);
+	const char* icon = SceneEditing::IsFolder(gameObject) ? ICON_FA_FOLDER :
+        (Prefab::Source(gameObject).IsValid() ? ICON_FA_CUBES : GetGameObjectIcon(gameObject));
 
 	ImGui::AlignTextToFramePadding();
 
 	const bool opened = ImGui::TreeNodeEx(
 		reinterpret_cast<void*>(static_cast<uint64_t>(uuid)),
 		flags,
-		"%s %s",
-		icon,
-		gameObjectName.c_str());
+		"%s %s%s%s", icon, gameObjectName.c_str(),
+        SceneEditing::Locked(gameObject) ? "  [locked]" : "",
+        SceneEditing::Hidden(gameObject) ? "  [hidden]" : "");
 
-	if (ImGui::IsItemClicked())
-		m_pSelectionContext->Set(gameObject);
+    // A drag must leave the inspector bound to its original object.
+    if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+        !ImGui::GetDragDropPayload() && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 36.f)
+    {
+        SceneEditing::Select(m_pSelectionContext, gameObject, ImGui::GetIO().KeyCtrl);
+    }
 
 	bool entityDeleted = false;
 
@@ -245,12 +338,31 @@ void ScenePanel::DrawGameObjectNode(GameObject gameObject)
 		ImGui::TextDisabled("%s", gameObjectName.c_str());
 		ImGui::Separator();
 
-		AddGameObjectPopup(gameObject);
+        auto& scene = *gameObject.GetScene();
+        const auto flags = gameObject.GetComponent<SceneComponent>().EditorFlags;
+        if (ImGui::MenuItem(flags & SceneComponent::Locked ? "Unlock" : "Lock"))
+            SceneEditing::Edit(GetContext(), scene, m_pSelectionContext, [=] {
+                SceneEditing::SetLocked(gameObject, !(flags & SceneComponent::Locked));
+            });
+        if (ImGui::MenuItem(flags & SceneComponent::Hidden ? "Show" : "Hide"))
+            SceneEditing::Edit(GetContext(), scene, m_pSelectionContext, [=] {
+                SceneEditing::SetHidden(gameObject, !(flags & SceneComponent::Hidden));
+            });
+        ImGui::BeginDisabled(SceneEditing::Locked(gameObject) || scene.IsRunning());
+        AddGameObjectPopup(gameObject);
+        PrefabEditing::Menu(GetContext(), m_pSelectionContext, gameObject);
+        ImGui::Separator();
 
-		ImGui::Separator();
+		if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
+        {
+            if (!m_Selected.contains(uuid)) m_pSelectionContext->Set(gameObject);
+            DuplicateSelection();
+        }
+        if (!gameObject.IsRoot() && ImGui::MenuItem("Detach")) Reparent(gameObject, GameObject());
 
 		if (ImGui::MenuItem("Delete"))
 			entityDeleted = true;
+        ImGui::EndDisabled();
 
 		ImGui::EndPopup();
 	}
@@ -270,7 +382,8 @@ void ScenePanel::DrawGameObjectNode(GameObject gameObject)
 	}
 
 	if (ImGui::BeginDragDropTarget())
-	{
+    {
+        PrefabEditing::Drop(GetContext(), m_pSelectionContext, *gameObject.GetScene(), gameObject);
 		if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(GameObjectPayloadName))
 		{
 			if (payload->DataSize == sizeof(UUID))
@@ -281,17 +394,7 @@ void ScenePanel::DrawGameObjectNode(GameObject gameObject)
 				{
 					GameObject droppedObject = m_pSceneContext->Get()->GetGameObject(droppedUuid);
 
-					if (droppedObject.IsValid())
-					{
-						if (droppedObject == gameObject || droppedObject.GetParent() == gameObject)
-						{
-							droppedObject.DetachFromParent();
-						}
-						else if (gameObject.GetParent() != droppedObject)
-						{
-							droppedObject.AttachTo(gameObject);
-						}
-					}
+                    Reparent(droppedObject, gameObject);
 				}
 			}
 		}
@@ -311,69 +414,58 @@ void ScenePanel::DrawGameObjectNode(GameObject gameObject)
 	}
 
 	if (entityDeleted)
-	{
-		if (m_pSelectionContext->Get() == gameObject)
-			m_pSelectionContext->Set(GameObject());
-
-		gameObject.Destroy();
+    {
+        if (!m_Selected.contains(uuid)) m_pSelectionContext->Set(gameObject);
+        DeleteSelection();
 	}
 
 	ImGui::PopID();
 }
 
-GameObject ScenePanel::AddGameObjectPopup(GameObject parent)
+void ScenePanel::AddGameObjectPopup(GameObject parent)
 {
-	GameObject instance{};
-
-	if (ImGui::BeginMenu("Create"))
-	{
-		if (ImGui::MenuItem("Empty GameObject"))
-		{
-			instance = m_pSceneContext->Get()->Instantiate();
-			instance.GetComponent<NameComponent>().Name = "Empty GameObject";
-		}
-
-		if (ImGui::BeginMenu("Renderer"))
-		{
-			if (ImGui::MenuItem("Sprite"))
-			{
-				instance = m_pSceneContext->Get()->Instantiate();
-				instance.AddComponent<SpriteRendererComponent>();
-				instance.GetComponent<NameComponent>().Name = "Sprite";
-			}
-
-			ImGui::EndMenu();
-		}
-
-		if (ImGui::BeginMenu("Camera"))
-		{
-			if (ImGui::MenuItem("Orthographic"))
-			{
-				instance = m_pSceneContext->Get()->Instantiate();
-				instance.AddComponent<CameraComponent>(Camera(1.0f, 1.2f, 0.1f, 1.0f));
-				instance.GetComponent<NameComponent>().Name = "Orthographic Camera";
-			}
-
-			if (ImGui::MenuItem("Perspective"))
-			{
-				instance = m_pSceneContext->Get()->Instantiate();
-				instance.AddComponent<CameraComponent>(Camera(90.0f, 0.1f, 10.0f));
-				instance.GetComponent<NameComponent>().Name = "Perspective Camera";
-			}
-
-			ImGui::EndMenu();
-		}
-
-		ImGui::EndMenu();
-	}
-
-	if (instance.IsValid())
-	{
-		if (parent.IsValid())
-			instance.AttachTo(parent);
-
-		m_pSelectionContext->Set(instance);
-	}
-
-	return instance;
+    auto* scene = m_pSceneContext->Get();
+    if (!scene || scene->IsRunning() || !ImGui::BeginMenu("Create")) return;
+    const auto item = [&](const char* label, std::function<void(GameObject)> configure = {}) {
+        if (!ImGui::MenuItem(label)) return;
+        SceneEditing::Edit(GetContext(), *scene, m_pSelectionContext, [=, this] {
+            auto instance = scene->Instantiate();
+            instance.GetComponent<NameComponent>().Name = label;
+            if (configure) configure(instance);
+            if (parent.IsValid()) instance.AttachTo(parent);
+            m_pSelectionContext->Set(instance);
+        });
+    };
+    item("Empty GameObject");
+    item("Folder", [](GameObject o) { SceneEditing::SetFolder(o, true); });
+    if (ImGui::BeginMenu("Renderer"))
+    {
+        item("Cube", [](GameObject o) { o.AddComponent<MeshRendererComponent>(); });
+        item("Sprite", [](GameObject o) { o.AddComponent<SpriteRendererComponent>(); });
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Light"))
+    {
+        item("Directional Light", [](GameObject o) {
+            o.AddComponent<Light3DComponent>().Type = 0;
+            o.GetTransform().SetLocalRotation(-45.f, -30.f, 0.f);
+        });
+        item("Point Light", [](GameObject o) {
+            o.AddComponent<Light3DComponent>().Type = 1;
+            o.GetTransform().SetLocalPosition(0, 2, 0);
+        });
+        item("Spot Light", [](GameObject o) {
+            o.AddComponent<Light3DComponent>().Type = 2;
+            o.GetTransform().SetLocalPosition(0, 2, 2);
+            o.GetTransform().SetLocalRotation(-20, 180, 0);
+        });
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Camera"))
+    {
+        item("Orthographic Camera", [](GameObject o) { o.AddComponent<CameraComponent>(Camera(1.f,1.2f,.1f,1.f)); });
+        item("Perspective Camera", [](GameObject o) { o.AddComponent<CameraComponent>(Camera(90.f,.1f,10.f)); });
+        ImGui::EndMenu();
+    }
+    ImGui::EndMenu();
 }

@@ -2,6 +2,7 @@
 
 #include "EditorPanel.h"
 #include "Core/BoonEditor.h"
+#include "Core/TransformGroup.h"
 #include "Panels/ViewportToolbar.h"
 #include "Panels/IViewportCanvasRenderer.h"
 
@@ -14,6 +15,7 @@
 #include <memory>
 
 #include <glm/glm.hpp>
+#include <array>
 
 namespace Boon
 {
@@ -45,6 +47,7 @@ namespace BoonEditor
         inline EditorViewportSettings& GetSettings() { return m_Settings; }
         inline const EditorViewportSettings& GetSettings() const { return m_Settings; }
 
+        void PlaceDroppedPrefab(Boon::AssetHandle handle);
         void SetContext(SceneContext* pContext);
 
         void SetCanvasRenderer(IViewportCanvasRenderer* renderer);
@@ -61,6 +64,8 @@ namespace BoonEditor
         virtual void OnRenderUI() override;
 
     private:
+        enum class GizmoMode { Translate, Rotate, Scale };
+        void DrawTransformGizmo();
         void CameraSettings(float posX, float posY, float maxWidth);
         void VisibilitySettings(float posX, float posY, float maxWidth);
 
@@ -89,5 +94,20 @@ namespace BoonEditor
         EditorViewportSettings m_Settings{};
 
         IViewportCanvasRenderer* m_pCanvasRenderer = nullptr;
+        GizmoMode m_GizmoMode = GizmoMode::Translate;
+        bool m_GizmoWorld = false;
+        int m_GizmoAxis = -1;
+        glm::vec2 m_GizmoDragStart{};
+        glm::vec2 m_GizmoDirection{};
+        TransformGroup m_GizmoInitial;
+        Boon::Scene* m_DragScene = nullptr;
+        float m_GizmoUnitsPerPixel = 1.f;
+        // Viewport-local editing preferences.  Kept here so each viewport can
+        // have independent units (and so settings do not leak into runtime).
+        float m_TranslateSnap = .5f;
+        float m_RotateSnap = 15.f;
+        float m_ScaleSnap = .1f;
+        struct CameraBookmark { glm::vec3 Position{}; glm::vec3 Rotation{}; bool Valid = false; };
+        std::array<CameraBookmark, 10> m_CameraBookmarks{};
     };
 }

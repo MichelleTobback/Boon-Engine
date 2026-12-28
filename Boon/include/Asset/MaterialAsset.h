@@ -16,6 +16,8 @@
 #include "Renderer/Pipeline.h"
 
 #include <memory>
+#include <glm/glm.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,21 @@ namespace Boon
 	class MaterialAsset : public Asset
 	{
 	public:
+        struct PBRParameters
+        {
+            glm::vec4 BaseColor{1.f};
+            glm::vec3 Emissive{0.f};
+            float Metallic = 0.f;
+            float Roughness = .65f;
+            float NormalScale = 1.f;
+            float AlphaCutoff = -1.f;
+        };
+        static constexpr const char* Maps[] = {
+            "u_Albedo", "u_Normal", "u_MetallicRoughness", "u_Occlusion", "u_Emissive"
+        };
+        const std::optional<PBRParameters>& GetPBR() const { return m_PBR; }
+        void SetPBR(std::optional<PBRParameters> value) { m_PBR = value; Touch(); }
+
 		struct TextureBinding
 		{
 			std::string Name;
@@ -144,8 +161,12 @@ namespace Boon
 					continue;
 
 				AssetRef<Texture2DAsset> textureRef{ binding.TextureHandle };
-				if (textureRef.IsValid())
-					material->SetTexture(binding.Name, textureRef.Instance(), binding.Slot);
+				if (auto* texture = textureRef.Get())
+                {
+                    const bool color = binding.Name == Maps[0] || binding.Name == Maps[4];
+                    auto instance = m_PBR ? texture->GetSurfaceInstance(color) : texture->GetInstance();
+                    material->SetTexture(binding.Name, instance, binding.Slot);
+                }
 			}
 
 			return material;
@@ -180,6 +201,7 @@ namespace Boon
 		DepthMode m_Depth = DepthMode::ReadWrite;
 		CullMode m_Cull = CullMode::None;
 
+        std::optional<PBRParameters> m_PBR;
 		Buffer m_Data;
 		std::vector<TextureBinding> m_Textures;
 
@@ -201,7 +223,8 @@ namespace Boon
 		{
 			size_t cursor = 0;
 
-			auto* asset = new MaterialAsset(meta.uuid);
+			if (buffer.Size() < sizeof(AssetHandle) + 24) return nullptr;
+            auto asset = std::make_unique<MaterialAsset>(meta.uuid);
 
 			asset->m_ShaderHandle = buffer.Read<AssetHandle>(cursor);
 
@@ -211,7 +234,8 @@ namespace Boon
 			asset->m_Cull = static_cast<CullMode>(buffer.Read<int>(cursor));
 
 			const uint32_t dataSize = buffer.Read<uint32_t>(cursor);
-			if (dataSize > 0)
+			if (dataSize > buffer.Size() - cursor - 4) return nullptr;
+            if (dataSize > 0)
 			{
 				asset->m_Data.Resize(dataSize);
 				buffer.ReadRaw(asset->m_Data.Data(), dataSize, cursor);
@@ -221,14 +245,33 @@ namespace Boon
 			for (uint32_t i = 0; i < textureCount; ++i)
 			{
 				MaterialAsset::TextureBinding binding{};
-				binding.Name = buffer.ReadString(cursor);
+				if (buffer.Size() - cursor < 4) return nullptr;
+                size_t probe = cursor;
+                const auto size = buffer.Read<uint32_t>(probe);
+                if (size > 4096 || buffer.Size() - probe < size + sizeof(AssetHandle) + 4) return nullptr;
+                binding.Name = buffer.ReadString(cursor);
 				binding.TextureHandle = buffer.Read<AssetHandle>(cursor);
 				binding.Slot = buffer.Read<uint32_t>(cursor);
 
 				asset->m_Textures.push_back(binding);
 			}
 
-			return asset;
+			if (cursor != buffer.Size())
+            {
+                const auto remaining = buffer.Size() - cursor;
+                if (remaining < 4) return nullptr;
+                const uint32_t tag = buffer.Read<uint32_t>(cursor);
+                if (!((tag == 0x31524250 && remaining == 44) ||
+                      (tag == 0x32524250 && remaining == 48))) return nullptr;
+                auto& p = asset->m_PBR.emplace();
+                buffer.ReadRaw(&p.BaseColor.x, 16, cursor);
+                buffer.ReadRaw(&p.Emissive.x, 12, cursor);
+                p.Metallic = buffer.Read<float>(cursor);
+                p.Roughness = buffer.Read<float>(cursor);
+                p.NormalScale = buffer.Read<float>(cursor);
+                if (tag == 0x32524250) p.AlphaCutoff = buffer.Read<float>(cursor);
+            }
+            return asset.release();
 		}
 
 		static Buffer Serialize(MaterialAsset* asset)
@@ -257,6 +300,17 @@ namespace Boon
 				out.Write<uint32_t>(binding.Slot);
 			}
 
+            if (asset->m_PBR)
+            {
+                const auto& p = *asset->m_PBR;
+                out.Write<uint32_t>(0x32524250); // PBR2
+                out.WriteRaw(&p.BaseColor.x, 16);
+                out.WriteRaw(&p.Emissive.x, 12);
+                out.Write(p.Metallic);
+                out.Write(p.Roughness);
+                out.Write(p.NormalScale);
+                out.Write(p.AlphaCutoff);
+            }
 			return out;
 		}
 	};

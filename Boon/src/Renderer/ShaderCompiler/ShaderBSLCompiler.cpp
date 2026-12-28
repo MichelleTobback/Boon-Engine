@@ -604,6 +604,9 @@ namespace Boon
                     if (type.empty() || memberName.empty())
                         continue;
 
+                    // Array declarations carry a length, uses carry an index.
+                    if (const auto bracket = memberName.find('['); bracket != std::string::npos)
+                        memberName.resize(bracket);
                     ReplaceAll(code, uniform.Name + "." + memberName, UniformMemberName(uniform, memberName));
                 }
             }

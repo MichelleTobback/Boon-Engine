@@ -5,6 +5,17 @@
 #include <Component/SpriteRendererComponent.h>
 #include <Component/SpriteAnimatorComponent.h>
 #include <Component/BoxCollider2D.h>
+#include <Component/MeshRendererComponent.h>
+#include <Component/SkeletalAnimatorComponent.h>
+#include <Component/BoneAttachmentComponent.h>
+#include "Core/SceneEditing.h"
+#include "Core/PrefabEditing.h"
+#include <Component/AudioSource3D.h>
+#include <Component/Rigidbody3D.h>
+#include <Component/BoxCollider3DComponent.h>
+#include <Component/SphereCollider3DComponent.h>
+#include <Component/CapsuleCollider3DComponent.h>
+#include <Component/CharacterController3D.h>
 
 #include <Asset/AssetLibrary.h>
 #include <Asset/SpriteAtlasAsset.h>
@@ -36,6 +47,12 @@ void BoonEditor::PropertiesPanel::OnRenderUI()
 	}
 
 	GameObject& gameObject = m_pGameObjectContext->Get();
+    if (SceneEditing::Locked(gameObject))
+    {
+        ImGui::TextDisabled("Locked in the hierarchy");
+        return;
+    }
+    PrefabEditing::Inspector(GetContext(), m_pGameObjectContext, gameObject);
 
 	if (!gameObject.HasComponent<NameComponent>())
 		gameObject.AddComponent<NameComponent>();
@@ -309,9 +326,9 @@ inline void PropertiesPanel::RenderComponentNode(
 	bool hasVisibleProperties = false;
 
 	cls->ForEachProperty(
-		[&hasVisibleProperties](const BProperty&)
+		[&hasVisibleProperties](const BProperty& p)
 		{
-			hasVisibleProperties = true;
+			if (!p.HasMeta("HideInInspector")) hasVisibleProperties = true;
 		});
 
 	const bool canExpand =
@@ -331,10 +348,214 @@ inline void PropertiesPanel::RenderComponentNode(
 				owner.GetComponentByClass(cls);
 
 			if (pInstance)
-			{
-				cls->ForEachProperty(
+            {
+                if (cls->type == typeid(Rigidbody3D))
+                {
+                    auto& body = *static_cast<Rigidbody3D*>(pInstance);
+                    int type = body.Type;
+                    const char* types[] = { "Static", "Dynamic", "Kinematic" };
+                    if (ImGui::Combo("Body type", &type, types, 3))
+                    {
+                        auto apply = [owner](int value) mutable
+                        {
+                            if (owner.IsValid() && owner.HasComponent<Rigidbody3D>())
+                                owner.GetComponent<Rigidbody3D>().Type = value;
+                        };
+                        GetContext().GetCommandQueue()->Push<EditorActionCommand>(
+                            [apply, type]() mutable { apply(type); },
+                            [apply, old = body.Type]() mutable { apply(old); });
+                    }
+                    int count = owner.HasComponent<BoxCollider3DComponent>() +
+                        owner.HasComponent<SphereCollider3DComponent>() + owner.HasComponent<CapsuleCollider3DComponent>();
+                    if (!count) ImGui::TextWrapped("Add a 3D collider to simulate this body.");
+                    if (count > 1) ImGui::TextWrapped("Only one enabled collider is used, in box, sphere, capsule order.");
+                    ImGui::Text("Velocity %.2f, %.2f, %.2f (%s)", body.Velocity.x, body.Velocity.y,
+                                body.Velocity.z, body.Awake ? "awake" : "asleep");
+                }
+                if (cls->type == typeid(CharacterController3D))
+                {
+                    auto& c = *static_cast<CharacterController3D*>(pInstance);
+                    if (owner.HasComponent<Rigidbody3D>())
+                        ImGui::TextWrapped("An enabled character controller overrides the rigid body.");
+                    ImGui::Text("Velocity %.2f, %.2f, %.2f (%s)", c.Velocity.x, c.Velocity.y,
+                                c.Velocity.z, c.Grounded ? "grounded" : "airborne");
+                }
+                if (cls->type == typeid(MeshRendererComponent))
+                {
+                    auto& mesh = *static_cast<MeshRendererComponent*>(pInstance);
+                    if (auto* asset = mesh.Mesh.Get())
+                    {
+                        const auto& slots = asset->GetMaterialSlots();
+                        for (size_t i = 0; i < slots.size(); ++i)
+                        {
+                            ImGui::PushID(static_cast<int>(i));
+                            AssetHandle value = i < mesh.MaterialSlots.size() ? mesh.MaterialSlots[i] : UUID::Null;
+                            auto label = std::to_string(i + 1) + "  " + slots[i].Name;
+                            if (UI::AssetRef(label.c_str(), value, AssetType::Material))
+                            {
+                                auto apply = [owner](std::vector<AssetHandle> slots) mutable {
+                                    if (owner.IsValid() && owner.HasComponent<MeshRendererComponent>())
+                                        owner.GetComponent<MeshRendererComponent>().MaterialSlots = std::move(slots);
+                                };
+                                auto before = mesh.MaterialSlots;
+                                auto after = before;
+                                if (after.size() <= i) after.resize(i+1, UUID::Null);
+                                after[i] = value;
+                                GetContext().GetCommandQueue()->Push<EditorActionCommand>(
+                                    [apply, after]() mutable { apply(after); },
+                                    [apply, before]() mutable { apply(before); });
+                            }
+                            if (!value.IsValid() && !mesh.MaterialOverride.Handle().IsValid())
+                                {
+                                    const auto& path = AssetDatabase::Get().GetPath(slots[i].Material);
+                                    if (!path.empty()) ImGui::TextDisabled("Default  %s", path.generic_string().c_str());
+                                }
+                            ImGui::PopID();
+                        }
+                    }
+                }
+                if (cls->type == typeid(AudioSource3D))
+                {
+                    auto& sound = *static_cast<AudioSource3D*>(pInstance);
+                    if (auto* clip = sound.Sound.Get())
+                        ImGui::Text("Duration %.2f s", double(clip->GetClip()->size()) / AudioMixer::SampleRate);
+                    if (owner.GetScene()->IsRunning())
+                    {
+                        if (ImGui::Button("Play sound")) sound.Play();
+                        ImGui::SameLine();
+                        if (ImGui::Button("Stop sound")) sound.Stop();
+                        ImGui::Text("Obstruction %.0f%%", sound.Obstruction * 100.f);
+                    }
+                }
+                if (cls->type == typeid(BoneAttachmentComponent))
+                {
+                    auto parent = owner.GetParent();
+                    auto& socket = *static_cast<BoneAttachmentComponent*>(pInstance);
+                    auto* mesh = parent.IsValid() && parent.HasComponent<MeshRendererComponent>()
+                        ? parent.GetComponent<MeshRendererComponent>().Mesh.Get() : nullptr;
+                    if (!mesh || !mesh->IsSkinned()) ImGui::TextWrapped("Parent this object to a skinned mesh.");
+                    else if (ImGui::BeginCombo("Joint", socket.Node.c_str()))
+                    {
+                        for (const auto& node : mesh->GetSkeleton().Nodes)
+                            if (ImGui::Selectable(node.Name.c_str(), node.Name == socket.Node))
+                                socket.Node = node.Name;
+                        ImGui::EndCombo();
+                    }
+                }
+                if (cls->type == typeid(SkeletalAnimatorComponent) && owner.HasComponent<MeshRendererComponent>())
+                {
+                    auto& anim = *static_cast<SkeletalAnimatorComponent*>(pInstance);
+                    if (auto* asset = owner.GetComponent<MeshRendererComponent>().Mesh.Get())
+                    {
+                        const auto& clips = asset->GetSkeleton().Clips;
+                        if (!clips.empty())
+                        {
+                            int index = std::clamp(anim.Clip, 0, int(clips.size()) - 1);
+                            if (ImGui::BeginCombo("Animation", clips[index].Name.c_str()))
+                            {
+                                for (int i = 0; i < int(clips.size()); ++i)
+                                {
+                                    ImGui::PushID(i);
+                                    if (ImGui::Selectable(clips[i].Name.c_str(), i == index))
+                                    {
+                                        anim.Clip = index = i;
+                                        anim.Seek(0);
+                                    }
+                                    ImGui::PopID();
+                                }
+                                ImGui::EndCombo();
+                            }
+                            if (ImGui::SliderFloat("Scrub", &anim.Time, 0.f, clips[index].Duration, "%.3f s"))
+                            {
+                                anim.Pause();
+                                anim.Seek(anim.Time);
+                            }
+                            if (anim.ExtractRootMotion)
+                            {
+                                const auto& nodes = asset->GetSkeleton().Nodes;
+                                const int root = anim.RootMotionNode;
+                                const char* name = root >= 0 && root < int(nodes.size()) ? nodes[root].Name.c_str() : "Select root";
+                                if (ImGui::BeginCombo("Motion node", name))
+                                {
+                                    for (int i = 0; i < int(nodes.size()); ++i)
+                                        if (ImGui::Selectable(nodes[i].Name.c_str(), i == root)) anim.RootMotionNode = i;
+                                    ImGui::EndCombo();
+                                }
+                            }
+                            if (auto* graph = anim.Controller.Get())
+                            {
+                                ImGui::TextDisabled("Controller states");
+                                for (int i = 0; i < int(graph->States.size()); ++i)
+                                {
+                                    const auto& state = graph->States[i];
+                                    const bool missing = std::none_of(clips.begin(), clips.end(),
+                                        [&](const auto& clip) { return clip.Name == state.Clip; });
+                                    ImGui::BeginDisabled(missing || anim.Remote);
+                                    if (ImGui::Selectable(state.Name.c_str(), anim.State == i))
+                                        anim.Enter(asset->GetSkeleton(), i, owner.GetScene()->IsRunning() ? .2f : 0.f);
+                                    ImGui::EndDisabled();
+                                    if (missing) ImGui::TextWrapped("Missing animation %s", state.Clip.c_str());
+                                }
+                                if (anim.State >= 0 && anim.State < int(graph->States.size()) && !anim.Remote)
+                                    for (const auto& edge : graph->States[anim.State].Edges)
+                                        if (ImGui::SmallButton(edge.Trigger.c_str())) anim.Trigger(owner, edge.Trigger);
+                                if (anim.PreviousClip >= 0 && anim.BlendDuration > 0)
+                                    ImGui::ProgressBar(anim.BlendElapsed / anim.BlendDuration);
+                            }
+                        }
+                    }
+                }
+                cls->ForEachProperty(
 					[pInstance, this, owner, cls](const BProperty& prop)
 					{
+						if (prop.HasMeta("HideInInspector")) return;
+						if (cls->type == typeid(Rigidbody3D) && prop.name == "Type") return;
+                        if (prop.typeId == BTypeId::BRef)
+                        {
+                            auto& ref = *reinterpret_cast<BRefBase*>(static_cast<uint8_t*>(pInstance) + prop.offset);
+                            const BClass* required = ref.Class();
+                            if (!required)
+                            {
+                                BClassRegistry::Get().ForEach([&](BClass& c) {
+                                    if (prop.typeName == "BRef<" + c.name + ">") required = &c;
+                                });
+                            }
+                            if (!required) { ImGui::TextDisabled("%s (unknown type)", prop.name.c_str()); return; }
+                            auto target = ref.Owner();
+                            auto assign = [&](GameObject next) {
+                                if (next != target)
+                                    GetContext().GetCommandQueue()->Push<SetBRefPropertyCommand>(
+                                        owner, cls, prop.offset, target, next);
+                            };
+                            ImGui::PushID(&prop);
+                            ImGui::TextUnformatted(prop.GetMeta("Name").value_or(prop.name).c_str());
+                            const bool valid = target.IsValid() && target.HasComponentByClass(required);
+                            std::string label = valid && target.HasComponent<NameComponent>()
+                                ? target.GetComponent<NameComponent>().Name
+                                : (target.IsValid() ? "Missing component" : "Drop object");
+                            ImGui::Button((label + "###target").c_str(), ImVec2(-34.f, 0));
+                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", required->name.c_str());
+                            if (ImGui::BeginDragDropTarget())
+                            {
+                                if (auto* payload = ImGui::AcceptDragDropPayload("BOON_GAMEOBJECT_PAYLOAD",
+                                    ImGuiDragDropFlags_AcceptBeforeDelivery))
+                                {
+                                    if (payload->DataSize == sizeof(UUID))
+                                    {
+                                        auto object = owner;
+                                        auto dropped = object.GetScene()->GetGameObject(*static_cast<const UUID*>(payload->Data));
+                                        if (!dropped.IsValid() || !dropped.HasComponentByClass(required))
+                                            ImGui::SetTooltip("Requires %s", required->name.c_str());
+                                        else if (payload->IsDelivery()) assign(dropped);
+                                    }
+                                }
+                                ImGui::EndDragDropTarget();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("X")) assign(GameObject());
+                            ImGui::PopID();
+                            return;
+                        }
 						if (prop.IsVariant())
 						{
 							UI::PropertyResult result =

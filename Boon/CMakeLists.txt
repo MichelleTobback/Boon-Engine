@@ -69,6 +69,8 @@ target_include_directories(BoonEngine
 # --------------------------------------------------
 add_subdirectory(external/entt)
 add_subdirectory(external/box2d)
+include(cmake/ThirdParty/Jolt.cmake)
+target_link_libraries(BoonEngine PRIVATE Jolt)
 
 if(EMSCRIPTEN)
     message(STATUS "Including Emscripten/Web support")

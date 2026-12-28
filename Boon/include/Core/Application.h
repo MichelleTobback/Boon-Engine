@@ -80,7 +80,11 @@ namespace Boon
 		 */
 		inline const RuntimeConfig& GetDescriptor() const { return m_Desc; }
 
-	private:
+        void RequestQuit(int exitCode = 0) { m_ExitCode = exitCode; m_bShouldQuit = true; }
+        int GetExitCode() const { return m_ExitCode; }
+
+    private:
+        int m_ExitCode = 0;
 		void Initialize(std::shared_ptr<AppState>&& pState);
 		void Tick();
 		void Shutdown();

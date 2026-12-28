@@ -9,6 +9,9 @@
 #endif
 
 #include <sstream>
+#include <fstream>
+#include <chrono>
+#include <filesystem>
 #include <Core/EditorContext.h>
 #include <Core/EngineContext.h>
 #include <Core/Application.h>
@@ -108,7 +111,6 @@ namespace
 NetworkPanel::NetworkPanel(EditorContext* pContext, const std::string& name)
 	: EditorPanel(pContext, name)
 {
-	
 }
 
 void BoonEditor::NetworkPanel::OnRenderUI()
@@ -137,7 +139,7 @@ void BoonEditor::NetworkPanel::OnRenderUI()
 		"##NetworkCard",
 		ImVec2(0.0f, 0.0f),
 		true,
-		ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+		ImGuiWindowFlags_None))
 	{
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 
@@ -195,8 +197,56 @@ void BoonEditor::NetworkPanel::OnRenderUI()
 
 		int port = static_cast<int>(settings.Port);
 		if (UI::InputDigits("Port", port, 5))
-			settings.Port = static_cast<uint32_t>(port);
+			settings.Port = static_cast<uint16_t>(std::clamp(port, 1, 65535));
 
+		ImGui::Spacing();
+		ImGui::TextDisabled("%s  Local multi-client", ICON_FA_SERVER);
+		ImGui::Separator();
+		if (!m_multiLauncher.IsRunning())
+		{
+			auto field = [](const char* label, unsigned& value, int lo, int hi, int digits)
+			{
+				int v = int(value);
+				if (UI::InputDigits(label, v, digits)) value = unsigned(std::clamp(v, lo, hi));
+			};
+			field("Clients (2-4)", m_launchOptions.clients, 2, 4, 1);
+			field("RTT (ms)", m_launchOptions.rttMs, 0, 2000, 4);
+			field("Mean jitter (ms)", m_launchOptions.jitterMs, 0, 250, 3);
+			field("Packet loss (%)", m_launchOptions.lossPercent, 0, 100, 3);
+			ImGui::TextWrapped("Launch the saved startup scene in separate Runtime windows on loopback.");
+			if (ImGui::Button("Launch server + clients"))
+			{
+				const auto& project = GetContext().GetCurrentProjectConfig();
+				m_launchOptions.projectFile = project.Runtime.ProjectRoot / (project.Name + ".bproj");
+				const auto run = std::chrono::system_clock::now().time_since_epoch().count();
+				m_launchOptions.statsDirectory = project.Runtime.SavedRoot / "NetworkStats" / std::to_string(run);
+				m_launchOptions.port = settings.Port;
+				m_multiLauncher.Launch(m_launchOptions, &m_statsText);
+				m_nextReport = 0;
+			}
+		}
+		else
+		{
+			if (ImGui::Button("Stop local sessions"))
+			{
+				m_multiLauncher.Stop();
+				m_statsText.clear();
+			}
+			else if (ImGui::GetTime() >= m_nextReport)
+			{
+				m_nextReport = ImGui::GetTime() + .25;
+				m_statsText = m_multiLauncher.AllAlive() ? "" : "A process exited. Stop and relaunch the session.\n";
+				for (unsigned i = 0; i <= m_launchOptions.clients; ++i)
+				{
+					const std::string name = (i ? "client" : "server") + std::to_string(i);
+					std::ifstream stats(m_launchOptions.statsDirectory / (name + ".txt"));
+					std::string line;
+					if (!std::getline(stats, line) || line.empty()) line = "Waiting for network startup";
+					m_statsText += (i ? "Client " + std::to_string(i) : "Server") + "   " + line + "\n";
+				}
+			}
+		}
+		if (!m_statsText.empty()) ImGui::TextWrapped("%s", m_statsText.c_str());
 		ImGui::EndGroup();
 
 		ImGui::Spacing();
@@ -210,7 +260,7 @@ void BoonEditor::NetworkPanel::OnRenderUI()
 			DrawStatusPill(ICON_FA_POWER_OFF, "Driver inactive", false);
 			ImGui::TextDisabled("No active network driver is assigned.");
 		}
-		if (!netSubsystem->GetDriver().IsRunning())
+		else if (!netSubsystem->GetDriver().IsRunning())
 		{
 			DrawStatusPill(ICON_FA_POWER_OFF, "Driver inactive", false);
 		}

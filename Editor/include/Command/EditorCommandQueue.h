@@ -23,9 +23,11 @@ namespace BoonEditor
 
 		void Execute();
 		void RequestUndo();
+		void RequestRedo();
+		void Clear();
 
 	private:
 		std::queue<std::unique_ptr<Boon::Command>> m_CommandQueue;
-		std::deque<std::unique_ptr<EditorCommand>> m_History;
+		std::deque<std::unique_ptr<EditorCommand>> m_History, m_Redo;
 	};
 }

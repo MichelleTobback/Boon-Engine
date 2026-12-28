@@ -17,7 +17,7 @@ namespace Boon
 		Camera Camera;
 
 		BPROPERTY()
-		bool Active;
+		bool Active = true;
 
 		bool ViewportSize;
 	};

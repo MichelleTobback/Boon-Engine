@@ -17,3 +17,9 @@
 [submodule "Boon/external/box2d"]
 	path = Boon/external/box2d
 	url = https://github.com/erincatto/box2d.git
+[submodule "Boon/external/JoltPhysics"]
+	path = Boon/external/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git
+[submodule "Editor/external/assimp"]
+	path = Editor/external/assimp
+	url = https://github.com/assimp/assimp.git

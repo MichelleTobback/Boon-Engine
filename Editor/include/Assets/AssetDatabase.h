@@ -25,6 +25,10 @@ namespace BoonEditor
 		void RegisterAsset(const std::string& path, AssetHandle handle, int rootIndex);
 		AssetHandle GetHandle(const std::string& path) const;
 		const std::filesystem::path& GetPath(AssetHandle handle) const;
+		std::filesystem::path GetSourcePath(AssetHandle handle) const;
+		const std::string& LastError() const { return m_LastError; }
+		void SetStartupScene(const fs::path& logical) { m_StartupScene = logical.lexically_normal(); }
+		const fs::path& GetStartupScene() const { return m_StartupScene; }
 
 		template<typename TAsset>
 		AssetRef<TAsset> Load(const std::string& path)
@@ -76,35 +80,8 @@ namespace BoonEditor
 
 		struct DatabasePath
 		{
-			int Root;
+			int Root = -1;
 			std::filesystem::path Path;
-
-			DatabasePath() = default;
-			DatabasePath(const DatabasePath& other)
-				: Root(other.Root)
-			{
-			}
-
-			DatabasePath(DatabasePath&& other) noexcept
-				: Root(std::move(other.Root))
-			{
-			}
-
-			DatabasePath& operator=(const DatabasePath& other)
-			{
-				if (this != &other)
-					Root = other.Root;
-
-				return *this;
-			}
-
-			DatabasePath& operator=(DatabasePath&& other) noexcept
-			{
-				if (this != &other)
-					Root = std::move(other.Root);
-
-				return *this;
-			}
 
 			std::filesystem::path FullPath() const 
 			{
@@ -134,11 +111,15 @@ namespace BoonEditor
 			}
 		};
 
-		void RebuildAndSaveManifestForRoot(int rootIndex);
+		bool Relocate(const fs::path& from, const fs::path& to, bool folder);
+		bool Fail(std::string message);
+		bool RebuildAndSaveManifestForRoot(int rootIndex);
 
 		std::unordered_map<AssetHandle, DatabasePath> m_HandleToPath;
 		std::unordered_map<std::string, AssetHandle> m_PathToHandle;
 		bool m_Dirty = false;
+		std::string m_LastError;
+		fs::path m_StartupScene;
 		AssetLibrary* m_pAssetLib = nullptr;
 
 		mutable std::unordered_map<AssetType, AssetRef<Texture2DAsset>> m_DefaultTextures;

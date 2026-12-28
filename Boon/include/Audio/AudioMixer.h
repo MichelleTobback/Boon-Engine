@@ -27,6 +27,13 @@ namespace Boon
         void Fade(Voice id, float volume, float seconds);
         void Stop(Voice id, float seconds = 0);
         void StopAll();
+        void SetOcclusion(Voice id, float amount);
+        bool IsPlaying(Voice id) const;
+        // Global spatial effects.  The values are intentionally kept on the mixer so
+        // callers can drive them even when the platform output is unavailable.
+        void SetReverb(float send, float decaySeconds);
+        float ReverbSend() const;
+        float ReverbDecay() const;
         static float Attenuate(float distance, float halfDistance);
         // Same mixer can be rendered offline for deterministic testing.
         void Render(int16_t* output, int samples);

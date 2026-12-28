@@ -1,6 +1,7 @@
 #include "Networking/NetScene.h"
 #include "Networking/NetDriver.h"
 #include "Networking/NetIdentity.h"
+#include "Networking/Components/NetAnimator3D.h"
 #include "Networking/NetConnection.h"
 #include "Networking/NetRepCore.h"
 #include "Networking/NetRPC.h"
@@ -12,6 +13,16 @@
 
 namespace Boon
 {
+    // Bind before the first simulation update. Waiting for the first snapshot
+    // would let both peers apply a frame of root motion to placed characters.
+    static void BindAnimationRole(GameObject object, bool remote)
+    {
+        if (!object.HasComponent<NetAnimator3D>()) return;
+        object.GetComponent<NetAnimator3D>().LastTick = 0;
+        if (object.HasComponent<SkeletalAnimatorComponent>())
+            object.GetComponent<SkeletalAnimatorComponent>().Remote = remote;
+    }
+
     NetScene::NetScene(Scene* scene, NetDriver* driver, SceneManager* sceneManager)
         : m_Scene(scene), m_Driver(driver), m_pSceneManager{ sceneManager }, m_Replication(std::make_unique<NetRepCore>()), m_RPC(std::make_unique<NetRPC>(this))
     {
@@ -49,18 +60,61 @@ namespace Boon
         {
             auto& id = view.get<NetIdentity>(entity);
             if (id.pScene != this) continue;
+            BindAnimationRole({entity, m_Scene}, false);
             id.pScene = nullptr;
             id.Role = ENetRole::None;
             id.bSpawned = id.m_bOwner = false;
             id.OwnerConnectionId = 0;
         }
+        // Client-created replicas belong to this session. A later scene bind
+        // must never register them as permanent level objects.
+        if (m_Driver->IsClient())
+            for (const auto& [uuid, owner] : m_DynamicOwnership)
+                if (auto obj = m_Scene->GetGameObject(uuid); obj.IsValid())
+                    m_Scene->DestroyGameObject(obj);
     }
 
     bool NetScene::CanReceiveServerRPC(UUID target, uint64_t sender) const
     {
-        // Placed objects are shared. Their RPC validates gameplay permissions.
+        if (!m_Scene || !sender) return false;
         const auto it = m_DynamicOwnership.find(target);
-        return it == m_DynamicOwnership.end() || it->second == sender;
+        if (it != m_DynamicOwnership.end()) return it->second == sender;
+        // A placed, server-owned object is shared. Its RPC validates gameplay permissions.
+        auto object = m_Scene->GetGameObject(target);
+        if (!object.IsValid() || !object.HasComponent<NetIdentity>()) return false;
+        const auto owner = object.GetComponent<NetIdentity>().OwnerConnectionId;
+        return owner == m_Driver->GetLocalConnectionId() || owner == sender;
+    }
+
+    bool NetScene::SetOwner(const UUID& uuid, uint64_t owner)
+    {
+        if (!m_Scene || !m_Driver->IsServer()) return false;
+        const bool local = owner == GetLocalConnectionID();
+        if (!local && !m_Driver->GetConnection(owner)) return false;
+        auto obj = m_Scene->GetGameObject(uuid);
+        if (!obj.IsValid() || !obj.HasComponent<NetIdentity>()) return false;
+        auto& identity = obj.GetComponent<NetIdentity>();
+        if (identity.pScene != this || !identity.IsAuthority()) return false;
+        if (auto it = m_DynamicOwnership.find(uuid); it != m_DynamicOwnership.end())
+            it->second = owner;
+        identity.OwnerConnectionId = owner;
+        identity.m_bOwner = local;
+        NetPacket packet(ENetPacketType::Ownership);
+        packet.Write(uuid);
+        packet.Write(owner);
+        m_Driver->Broadcast(packet, true);
+        return true;
+    }
+
+    void NetScene::OnConnectionLost(uint64_t connectionId)
+    {
+        if (!m_Scene || !m_Driver->IsServer()) return;
+        auto view = m_Scene->GetAllGameObjectsWith<NetIdentity>();
+        for (auto entity : view)
+        {
+            const auto& id = view.get<NetIdentity>(entity);
+            if (id.IsOwnedBy(connectionId)) SetOwner(id.NetId, GetLocalConnectionID());
+        }
     }
 
     void NetScene::Update()
@@ -84,6 +138,7 @@ namespace Boon
         ni.bSpawned = true;
         ni.m_bOwner = m_Driver->IsServer();
 
+        BindAnimationRole(gameObject, !ni.IsAuthority());
         if (ni.onNetAwake) ni.onNetAwake(gameObject, &ni);
 
         // Static objects are not added to dynamic map
@@ -103,14 +158,16 @@ namespace Boon
             return gameObject;
         }
 
-        auto& id = gameObject.GetComponent<UUIDComponent>().Uuid;
-
+        const auto id = gameObject.GetUUID();
+        if (ownerConnection != GetLocalConnectionID() && !m_Driver->GetConnection(ownerConnection)) return {};
         NetIdentity& ni = gameObject.GetOrAddComponent<NetIdentity>();
         ni.NetId = id;
         ni.OwnerConnectionId = ownerConnection;
         ni.m_bOwner = ni.OwnerConnectionId == m_Driver->GetLocalConnectionId();
         ni.Role = ENetRole::Authority;
         ni.pScene = this;
+        ni.bSpawned = true;
+        BindAnimationRole(gameObject, !ni.IsAuthority());
         if (ni.onNetAwake) ni.onNetAwake(gameObject, &ni);
 
         m_DynamicOwnership[id] = ownerConnection;
@@ -129,6 +186,9 @@ namespace Boon
     // -------------------------------------------------------------------------
     GameObject NetScene::CreateReplicatedGameObject(const UUID& uuid, uint64_t ownerConnection)
     {
+        if (!m_Scene || !m_Driver->IsClient()) return {};
+        auto existing = m_Scene->GetGameObject(uuid);
+        if (existing.IsValid()) return m_DynamicOwnership.contains(uuid) ? existing : GameObject{};
         GameObject obj = m_Scene->Instantiate(uuid);
         obj.GetComponent<UUIDComponent>().Uuid = uuid;
 
@@ -138,6 +198,8 @@ namespace Boon
         ni.m_bOwner = ni.OwnerConnectionId == m_Driver->GetLocalConnectionId();
         ni.Role = ni.m_bOwner ? ENetRole::AutonomousProxy : ENetRole::SimulatedProxy;
         ni.pScene = this;
+        ni.bSpawned = true;
+        BindAnimationRole(obj, !ni.IsAuthority());
         if (ni.onNetAwake) ni.onNetAwake(obj, &ni);
 
         m_DynamicOwnership[uuid] = ownerConnection;
@@ -172,6 +234,8 @@ namespace Boon
             HandleLoadScenePacket(sender, pkt); break;
         case ENetPacketType::InitScene:
             HandleClientSceneInitPacket(sender, pkt); break;
+        case ENetPacketType::Ownership:
+            HandleOwnershipPacket(sender, pkt); break;
         case ENetPacketType::Replication:
             m_Replication->ProcessPacket(*this, pkt, sender); break;
         case ENetPacketType::RPC:
@@ -189,6 +253,8 @@ namespace Boon
 
     GameObject NetScene::InstantiateGameObject(uint64_t connectionId, UUID uuid)
     {
+        if (!m_Scene || !m_Driver->IsServer() || m_Scene->GetGameObject(uuid).IsValid()) return {};
+        if (connectionId != GetLocalConnectionID() && !m_Driver->GetConnection(connectionId)) return {};
         m_bRegisterDynamicObject = false;
         GameObject instance = m_Scene->Instantiate(uuid);
         m_bRegisterDynamicObject = true;
@@ -205,10 +271,10 @@ namespace Boon
     {
         auto& s = pkt.GetSerializer();
 
+        if (s.Size() != sizeof(UUID) + sizeof(uint64_t)) return;
         UUID netId = s.Read<UUID>();
         uint64_t owner = s.Read<uint64_t>();
-
-        GameObject obj = CreateReplicatedGameObject(netId, owner);       
+        CreateReplicatedGameObject(netId, owner);
     }
 
     // -------------------------------------------------------------------------
@@ -217,6 +283,7 @@ namespace Boon
     void NetScene::HandleDespawnPacket(NetConnection*, NetPacket& pkt)
     {
         auto& s = pkt.GetSerializer();
+        if (s.Size() != sizeof(UUID)) return;
         UUID netId = s.Read<UUID>();
 
         if (m_DynamicOwnership.find(netId) == m_DynamicOwnership.end())
@@ -234,6 +301,7 @@ namespace Boon
     void NetScene::HandleComponentPacket(NetConnection*, NetPacket& pkt)
     {
         auto& s = pkt.GetSerializer();
+        if (s.Size() != sizeof(UUID) + sizeof(BClassID) + sizeof(bool)) return;
         UUID netId = s.Read<UUID>();
         BClassID compId = s.Read<uint32_t>();
         bool add = s.Read<bool>();
@@ -354,6 +422,16 @@ namespace Boon
     {
         if (!m_Scene || !m_Driver->IsServer() || !conn) return;
         m_Replication->RequestSnapshot();
+        auto view = m_Scene->GetAllGameObjectsWith<NetIdentity>();
+        for (auto entity : view)
+        {
+            const auto& id = view.get<NetIdentity>(entity);
+            if (m_DynamicOwnership.contains(id.NetId)) continue;
+            NetPacket owner(ENetPacketType::Ownership);
+            owner.Write(id.NetId);
+            owner.Write(id.OwnerConnectionId);
+            m_Driver->Send(conn, owner, true);
+        }
         if (m_DynamicOwnership.empty())
             return;
 
@@ -381,20 +459,39 @@ namespace Boon
 
     void NetScene::HandleClientSceneInitPacket(NetConnection*, NetPacket& pkt)
     {
+        auto& payload = pkt.GetSerializer();
+        const auto remaining = [&] { return payload.Size() - payload.GetReadBitPos() / 8; };
+        if (remaining() < sizeof(uint32_t)) return;
         const uint32_t count = pkt.Read<uint32_t>();
         for (uint32_t i = 0; i < count; ++i)
         {
+            if (remaining() < 2 * sizeof(uint64_t) + sizeof(uint32_t)) return;
             const uint64_t obj = pkt.Read<uint64_t>();
             const uint64_t owner = pkt.Read<uint64_t>();
-            GameObject instance = CreateReplicatedGameObject(obj, owner);
-
             const uint32_t compCount = pkt.Read<uint32_t>();
+            if (compCount > remaining() / sizeof(BClassID)) return;
+            GameObject instance = CreateReplicatedGameObject(obj, owner);
             for (uint32_t comp = 0; comp < compCount; ++comp)
             {
                 BClassID compId = pkt.Read<BClassID>();
                 const BClass* cls = BClassRegistry::Get().Find(compId);
-                if (cls) instance.GetOrAddComponentByClass(cls);
+                if (cls && instance.IsValid()) instance.GetOrAddComponentByClass(cls);
             }
         }
+    }
+
+    void NetScene::HandleOwnershipPacket(NetConnection*, NetPacket& pkt)
+    {
+        if (pkt.GetSerializer().Size() != sizeof(UUID) + sizeof(uint64_t)) return;
+        const auto id = pkt.Read<UUID>();
+        const auto owner = pkt.Read<uint64_t>();
+        auto obj = m_Scene->GetGameObject(id);
+        if (!obj.IsValid() || !obj.HasComponent<NetIdentity>()) return;
+        if (auto it = m_DynamicOwnership.find(id); it != m_DynamicOwnership.end())
+            it->second = owner;
+        auto& ni = obj.GetComponent<NetIdentity>();
+        ni.OwnerConnectionId = owner;
+        ni.m_bOwner = owner == GetLocalConnectionID();
+        ni.Role = ni.m_bOwner ? ENetRole::AutonomousProxy : ENetRole::SimulatedProxy;
     }
 }

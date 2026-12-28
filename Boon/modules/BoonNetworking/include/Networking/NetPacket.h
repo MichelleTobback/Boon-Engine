@@ -27,7 +27,8 @@ namespace Boon
         Handshake,
         Ping,
         Pong,
-        AssignID
+        AssignID,
+        Ownership
     };
 
     // -------------------------------------------------------------
@@ -41,7 +42,7 @@ namespace Boon
 
         uint16_t ProtocolVersion = 1;
         ENetPacketType Type = ENetPacketType::None;
-        uint8_t Reserved0 = 0;    // alignment
+        uint8_t TickRate = 0;     // fixed-rate replication only, zero for legacy packets
 
         uint32_t PayloadSize = 0;
         uint32_t Flags = 0;       // compressed, reliable, fragmented, etc.
@@ -157,7 +158,8 @@ namespace Boon
 
         ENetPacketType GetType() const { return m_Header.Type; }
         uint32_t GetServerTick() const { return m_Header.ServerTick; }
-        void SetServerTick(uint32_t tick) { m_Header.ServerTick = tick; }
+        void SetServerTick(uint32_t tick, uint8_t rate = 0) { m_Header.ServerTick = tick; m_Header.TickRate = rate; }
+        uint8_t GetTickRate() const { return m_Header.TickRate; }
 
         BinarySerializer& GetSerializer() { return m_Serializer; }
         const BinarySerializer& GetSerializer() const { return m_Serializer; }

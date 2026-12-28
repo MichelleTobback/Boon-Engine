@@ -133,7 +133,7 @@ namespace
     {
         const std::string ext = fs::path(path).extension().string();
 
-        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga")
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".hdr" || ext == ".bmp" || ext == ".tga")
             return ICON_FA_IMAGE;
 
         if (ext == ".bsa")
@@ -387,10 +387,11 @@ namespace
 ContentBrowser::ContentBrowser(
     EditorContext* pContext,
     const std::string& name,
-    AssetContext* pAsset)
+    AssetContext* pAsset, AssetDirectoryScanner& scanner)
     : EditorPanel(pContext, name)
     , m_RootFolder("Content", "")
     , m_pSelectedAsset(pAsset)
+    , m_Scanner(scanner)
 {
     memset(m_SearchBuffer, 0, sizeof(m_SearchBuffer));
 
@@ -406,6 +407,7 @@ void ContentBrowser::Update()
     if (db.IsDirty())
     {
         BuildFolderTree();
+        m_Preview.Clear();
         db.ClearDirty();
     }
 }
@@ -451,9 +453,9 @@ void ContentBrowser::BuildFolderTree()
     BuildFoldersFromDisk(m_root.string(), &m_RootFolder);
 
     AssetDatabase::Get().ForEachEntry(
-        [this](AssetHandle, const std::string& assetPath)
+        [this](AssetHandle id, const std::string& assetPath)
         {
-            AddAssetToTree(assetPath);
+            if (AssetDatabase::Get().GetSourcePath(id) == m_root / assetPath) AddAssetToTree(assetPath);
         });
 
     m_CurrentFolder = &m_RootFolder;
@@ -494,7 +496,7 @@ void ContentBrowser::BuildFoldersFromDisk(
 
     for (const auto& entry : fs::directory_iterator(path))
     {
-        if (entry.is_directory())
+        if (entry.is_directory() && !entry.is_symlink())
             folders.push_back(entry.path());
     }
 
@@ -580,6 +582,17 @@ void ContentBrowser::CollectAssetsRecursive(FolderNode* node, std::vector<std::s
         CollectAssetsRecursive(child, out);
 }
 
+// A fast drag can cross the dock boundary between frames before ImGui
+// starts a drag source. Keep the original card until the matching release.
+AssetHandle ContentBrowser::ConsumeAssetRelease()
+{
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) m_PressedAsset = UUID::Null;
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) return UUID::Null;
+    auto handle = m_PressedAsset;
+    m_PressedAsset = UUID::Null;
+    return ImGui::IsMouseReleased(ImGuiMouseButton_Left) ? handle : UUID::Null;
+}
+
 void ContentBrowser::OnRenderUI()
 {
     ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -604,6 +617,11 @@ void ContentBrowser::OnRenderUI()
     ImGui::BeginChild("##HierarchyPanel", ImVec2(m_HierarchyWidth, avail.y), true);
 
     DrawPanelTitle(ICON_FA_FOLDER_TREE, "Folders");
+    ImGui::SameLine();
+    auto count = m_Scanner.Issues().size();
+    std::string label = count ? "Issues (" + std::to_string(count) + ")" : "Audit";
+    if (ImGui::SmallButton(label.c_str())) Request(Action::Issues);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Check sources and missing references");
     ImGui::Separator();
 
     DrawFolderTree(&m_RootFolder);
@@ -661,12 +679,10 @@ void ContentBrowser::OnRenderUI()
     DrawContentArea(m_CurrentFolder);
 
     ImGui::EndChild();
-
     ImGui::PopStyleVar(2);
-
     ImGui::EndChild();
-
     ImGui::PopStyleVar(2);
+    DrawActions();
 }
 
 void ContentBrowser::DrawFolderTree(FolderNode* node)
@@ -743,7 +759,7 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
     if (!folder)
         folder = &m_RootFolder;
 
-    static int desiredColumns = 10;
+    static int desiredColumns = 4;
     desiredColumns = std::clamp(desiredColumns, 2, 20);
 
     static PendingCreateType pendingCreateType = PendingCreateType::None;
@@ -841,41 +857,22 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
         ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse);
 
-    DrawPanelTitle(ICON_FA_FOLDER_OPEN, "Content Browser");
-
-    ImGui::SameLine();
-
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::Text("| %s", folder->name.c_str());
-    ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-
-    const float rightWidth = 340.0f;
-    const float cursorX = ImGui::GetCursorPosX();
-    const float availableX = ImGui::GetContentRegionAvail().x;
-
-    if (availableX > rightWidth)
-        ImGui::SetCursorPosX(cursorX + availableX - rightWidth);
-
-    ImGui::SetNextItemWidth(220.0f);
-
-    ImGui::InputTextWithHint(
-        "##ContentSearch",
-        ICON_FA_MAGNIFYING_GLASS " Search assets...",
-        m_SearchBuffer,
-        sizeof(m_SearchBuffer));
-
-    ImGui::SameLine();
-
-    ImGui::SetNextItemWidth(86.0f);
-
-    ImGui::SliderInt(
-        "##ContentColumns",
-        &desiredColumns,
-        2,
-        20,
-        ICON_FA_GRIP " %d");
+    if (panelWidth > 420.f)
+    {
+        DrawPanelTitle(ICON_FA_FOLDER_OPEN, "Content Browser");
+        ImGui::SameLine();
+    }
+    const float available = ImGui::GetContentRegionAvail().x;
+    const bool showSize = available >= 192.f;
+    ImGui::SetNextItemWidth(std::max(54.f,available - (showSize ? 94.f : 0.f)));
+    ImGui::InputTextWithHint("##ContentSearch", ICON_FA_MAGNIFYING_GLASS " Search assets...",
+        m_SearchBuffer, sizeof(m_SearchBuffer));
+    if (showSize)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(86.f);
+        ImGui::SliderInt("##ContentColumns", &desiredColumns, 2, 12, ICON_FA_GRIP " %d");
+    }
 
     ImGui::EndChild();
 
@@ -1067,6 +1064,7 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
                 {
                     if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Open"))
                         m_CurrentFolder = child;
+                    if (ImGui::MenuItem("Rename folder...")) Request(Action::Rename, UUID::Null, child->fullPath);
 
                     ImGui::Separator();
 
@@ -1139,19 +1137,7 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
                     Col(ImGuiCol_Text),
                     displayName.c_str());
 
-                if (deleteFolder)
-                {
-                    const auto toRem = child->fullPath;
-                    GetContext().GetCommandQueue()->Push<ActionCommand>([toRem]
-                        {
-                            AssetDatabase::Get().RemoveRecursively(toRem);
-                        });
-
-                    if (m_CurrentFolder == child)
-                        m_CurrentFolder = folder;
-
-                    refreshSoon();
-                }
+                if (deleteFolder) Request(Action::Delete, UUID::Null, child->fullPath);
 
                 ImGui::PopID();
 
@@ -1187,7 +1173,7 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
                 AssetHandle h = AssetDatabase::Get().GetHandle(assetPath);
                 const bool selected = m_pSelectedAsset && m_pSelectedAsset->Get() == h;
 
-                AssetRef<Texture2DAsset> thumbnail = AssetDatabase::Get().GetThumbnail(h);
+                auto& database = AssetDatabase::Get();
 
                 const float cardWidth = iconSize;
                 const float cardHeight = iconSize + ImGui::GetTextLineHeight() * 2.4f;
@@ -1202,13 +1188,20 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
                 const bool hovered = ImGui::IsItemHovered();
                 const bool pressed = ImGui::IsItemClicked();
 
-                if (pressed && m_pSelectedAsset)
-                    m_pSelectedAsset->Set(h);
+                if (pressed)
+                {
+                    m_PressedAsset = h;
+                    if (m_pSelectedAsset) m_pSelectedAsset->Set(h);
+                }
 
                 bool deleteAsset = false;
 
                 if (ImGui::BeginPopupContextItem("##AssetContextMenu"))
                 {
+                    if (ImGui::MenuItem("Inspect references...")) Request(Action::Inspect, h);
+                    if (ImGui::MenuItem("Reimport")) QueueImport(database.GetPath(h));
+                    if (ImGui::MenuItem("Rename...")) Request(Action::Rename, h);
+                    ImGui::Separator();
                     if (ImGui::MenuItem(ICON_FA_COPY "  Copy"))
                     {
                         m_ClipboardMode = ClipboardMode::Copy;
@@ -1265,14 +1258,16 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
                     cardPos.x + cardWidth - thumbPadding,
                     cardPos.y + cardWidth - thumbPadding);
 
-                if (thumbnail.IsValid())
+                const bool visible = ImGui::IsRectVisible(cardPos,cardMax);
+                const auto thumbnail = visible ? database.GetThumbnail(h) : AssetRef<Texture2DAsset>{};
+                if (thumbnail.IsValid() && thumbnail->GetInstance())
                 {
                     drawList->AddImage(
                         thumbnail->GetInstance()->GetRendererID(),
                         thumbMin,
                         thumbMax);
                 }
-                else
+                else if (visible && !m_Preview.Draw(database.GetLibrary(),h,drawList,thumbMin,thumbMax))
                 {
                     DrawScaledIcon(
                         drawList,
@@ -1295,17 +1290,9 @@ void ContentBrowser::DrawContentArea(FolderNode* folder)
                     selected ? Col(ImGuiCol_Text) : TextMuted(),
                     displayName.c_str());
 
-                if (deleteAsset)
-                {
-                    if (m_pSelectedAsset && m_pSelectedAsset->Get() == h)
-                        m_pSelectedAsset->Set(0u);
-
-                    GetContext().GetCommandQueue()->Push<ActionCommand>([assetPath]
-                        {
-                            AssetDatabase::Get().Remove(assetPath);
-                        });
-                    refreshSoon();
-                }
+                if (m_Scanner.Issues().contains(database.GetPath(h).generic_string()))
+                    drawList->AddCircleFilled({cardMax.x-7,cardPos.y+7},4,IM_COL32(255,176,77,255));
+                if (deleteAsset) Request(Action::Delete,h);
 
                 ImGui::PopID();
 

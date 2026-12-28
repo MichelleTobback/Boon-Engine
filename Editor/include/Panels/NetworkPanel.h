@@ -2,6 +2,7 @@
 #include "EditorPanel.h"
 
 #include <Networking/NetworkSettings.h>
+#include "Panels/NetworkMultiClientLauncher.h"
 
 namespace Boon
 {
@@ -24,5 +25,9 @@ namespace BoonEditor
 #ifdef BOON_WITH_NETWORKING
 		NetDriver* m_pDriver{nullptr};
 #endif
+		NetworkMultiClientLauncher m_multiLauncher;
+		NetworkLaunchOptions m_launchOptions{};
+		std::string m_statsText;
+		double m_nextReport = 0;
 	};
 }

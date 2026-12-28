@@ -30,6 +30,10 @@ namespace Boon
             return m_RuntimeTexture;
         }
 
+        // Material maps can share an asset with a sprite or with another
+        // map of a different transfer function. Keep separate lazy GPU views.
+        std::shared_ptr<Texture2D> GetSurfaceInstance(bool color);
+
         uint32_t GetWidth() const { return m_Desc.Width; }
         uint32_t GetHeight() const { return m_Desc.Height; }
         const Buffer& GetPixelData() const { return m_Data; }
@@ -56,6 +60,7 @@ namespace Boon
         TextureDescriptor m_Desc{};
         Buffer m_Data{};
         std::shared_ptr<Texture2D> m_RuntimeTexture = nullptr;
+        std::shared_ptr<Texture2D> m_Surface[2];
         std::shared_ptr<Material> m_DefaultMaterial = nullptr;
 
         friend class Texture2DImporter;
@@ -74,34 +79,23 @@ namespace Boon
     {
         static Texture2DAsset* Load(Buffer& buffer, const AssetMeta& meta)
         {
-            auto* asset = new Texture2DAsset(meta.uuid);
-
+            if (buffer.Size() < sizeof(TextureDescriptor) + sizeof(uint32_t)) return nullptr;
             size_t cursor = 0;
-            asset->m_Desc = buffer.Read<TextureDescriptor>(cursor);
+            auto desc = buffer.Read<TextureDescriptor>(cursor);
+            const auto channels = buffer.Read<uint32_t>(cursor);
+            const bool hdr = desc.Format == ImageFormat::RGBA32F;
+            if ((channels != 3 && channels != 4) || (hdr && channels != 4)) return nullptr;
+            if (!hdr) desc.Format = channels == 3 ? ImageFormat::RGB8 : ImageFormat::RGBA8;
 
-            const uint32_t channels = buffer.Read<uint32_t>(cursor);
+            const size_t stride = channels * (hdr ? sizeof(float) : sizeof(uint8_t));
+            const size_t remaining = buffer.Size() - cursor;
+            if (!desc.Width || !desc.Height || remaining % stride ||
+                uint64_t(desc.Width) * desc.Height != remaining / stride) return nullptr;
 
-            if (channels == 4)
-                asset->m_Desc.Format = ImageFormat::RGBA8;
-            else if (channels == 3)
-                asset->m_Desc.Format = ImageFormat::RGB8;
-            else
-            {
-                delete asset;
-                return nullptr;
-            }
-
-            const size_t pixelCount =
-                static_cast<size_t>(asset->m_Desc.Width) *
-                static_cast<size_t>(asset->m_Desc.Height) *
-                static_cast<size_t>(channels);
-
-            asset->m_Data.Resize(pixelCount);
-
-            if (pixelCount > 0)
-                buffer.ReadRaw(asset->m_Data.Data(), pixelCount, cursor);
-
-            return asset;
+            auto asset = std::make_unique<Texture2DAsset>(meta.uuid);
+            asset->m_Desc = desc;
+            asset->m_Data = Buffer(buffer.DataAt(cursor), remaining);
+            return asset.release();
         }
 
         static Buffer Serialize(Texture2DAsset* asset)

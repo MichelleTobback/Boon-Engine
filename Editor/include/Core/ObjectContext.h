@@ -4,7 +4,7 @@
 namespace BoonEditor
 {
 	template <typename T>
-	class ObjectContext final
+	class ObjectContext
 	{
 	public:
 		using Signature = void(T&);

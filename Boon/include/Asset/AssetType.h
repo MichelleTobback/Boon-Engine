@@ -15,6 +15,8 @@ namespace Boon
         Prefab,
         Audio,
         Material,
+        Mesh,
+        AnimationController,
 
         COUNT
     };

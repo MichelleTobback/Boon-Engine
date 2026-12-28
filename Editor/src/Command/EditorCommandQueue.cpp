@@ -2,51 +2,45 @@
 
 namespace BoonEditor
 {
-    class EditorUndoCommand final : public Boon::Command
-    {
-    public:
-        explicit EditorUndoCommand(std::unique_ptr<EditorCommand> cmd)
-            : m_pCommand(std::move(cmd))
-        {
-        }
-
-        ~EditorUndoCommand() override = default;
-
-        void Execute() override
-        {
-            if (m_pCommand)
-                m_pCommand->Undo();
-        }
-
-    private:
-        std::unique_ptr<EditorCommand> m_pCommand;
-    };
-
     void EditorCommandQueue::Execute()
     {
         while (!m_CommandQueue.empty())
         {
             auto cmd = std::move(m_CommandQueue.front());
             m_CommandQueue.pop();
-
             cmd->Execute();
-
-            if (auto* editorCmd = dynamic_cast<EditorCommand*>(cmd.get()))
+            if (dynamic_cast<EditorCommand*>(cmd.get()))
             {
-                auto raw = static_cast<EditorCommand*>(cmd.release());
-                m_History.emplace_back(raw);
+                m_Redo.clear();
+                m_History.emplace_back(static_cast<EditorCommand*>(cmd.release()));
             }
         }
     }
 
     void EditorCommandQueue::RequestUndo()
     {
-        if (m_History.empty())
-            return;
-
+        Execute();
+        if (m_History.empty()) return;
         auto cmd = std::move(m_History.back());
         m_History.pop_back();
+        cmd->Undo();
+        m_Redo.push_back(std::move(cmd));
+    }
 
-        Push<EditorUndoCommand>(std::move(cmd));
+    void EditorCommandQueue::RequestRedo()
+    {
+        Execute();
+        if (m_Redo.empty()) return;
+        auto cmd = std::move(m_Redo.back());
+        m_Redo.pop_back();
+        cmd->Execute();
+        m_History.push_back(std::move(cmd));
+    }
+
+    void EditorCommandQueue::Clear()
+    {
+        m_CommandQueue = {};
+        m_History.clear();
+        m_Redo.clear();
     }
 }

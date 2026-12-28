@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "Networking/NetDriver.h"
 #include "Networking/NetPacket.h"
@@ -10,6 +10,7 @@
 
 #include <unordered_map>
 #include <functional>
+#include <chrono>
 
 namespace Boon
 {
@@ -28,6 +29,7 @@ namespace Boon
         void Shutdown() override;
 
         void Update() override;
+        void Disconnect() override;
 
         void Send(NetConnection* conn, NetPacket& pkt, bool reliable = true) override;
         void Broadcast(NetPacket& pkt, bool reliable = true) override;
@@ -60,6 +62,13 @@ namespace Boon
         virtual bool Connect(const char* host, uint16_t port) override;
 
         virtual bool IsRunning() const override { return s_Instance == this; }
+        uint32_t GetServerTick() const override { return m_ServerTick; }
+        uint8_t GetSnapshotRate() const override { return uint8_t(m_Settings.SnapshotRateHz); }
+        double GetSnapshotTimeMs() const override { return m_SnapshotMs; }
+        double GetSmoothedRemoteTimeMs() const override { return m_RemoteTimeMs; }
+        float GetRoundTripTimeMs() const override { return m_RttMs; }
+        void AcceptSnapshot(uint32_t tick, uint8_t rate) override;
+        std::string GetNetworkStatus() const override;
 
         // ---------------------------------------------------------
         // Callback Dispatchers (Static entrypoint → instance)
@@ -87,6 +96,14 @@ namespace Boon
         std::shared_ptr<NetScene> m_Scene = nullptr;
 
         uint64_t m_LocalConnectionId = 0;
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point m_Start{}, m_LastPump{}, m_ReportAt{};
+        uint32_t m_ServerTick = 0;
+        double m_SnapshotMs = 0, m_RemoteTimeMs = 0;
+        float m_RttMs = 0, m_In = 0, m_Out = 0, m_Loss = 0;
+        Clock::time_point m_MeasureFrom{};
+        uint64_t m_BytesIn = 0, m_BytesOut = 0;
+        bool m_Baseline = false;
 
         // ---------------------------------------------------------
         // Connections

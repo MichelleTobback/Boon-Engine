@@ -129,8 +129,8 @@ namespace Boon
 		ProjectionType m_Type;
 
 		float m_OrthoSize;
-		float m_AspectRatio;
-		float m_Fov;
+		float m_AspectRatio = 1.f;
+		float m_Fov = 90.f;
 		float m_Near;
 		float m_Far;
 

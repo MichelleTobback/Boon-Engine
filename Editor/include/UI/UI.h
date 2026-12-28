@@ -1392,6 +1392,9 @@ namespace BoonEditor
                 if (name == "SpriteAtlasAsset") return AssetType::SpriteAtlas;
                 if (name == "TilemapAsset") return AssetType::Tilemap;
                 if (name == "MaterialAsset") return AssetType::Material;
+                if (name == "MeshAsset") return AssetType::Mesh;
+                if (name == "AnimationControllerAsset") return AssetType::AnimationController;
+                if (name == "AudioAsset") return AssetType::Audio;
                 // ...
 
                 return AssetType::None;

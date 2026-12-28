@@ -108,6 +108,7 @@ namespace Boon
         AssetLoaderRegistry& GetLoaderRegistry() { return m_Loaders; }
         const AssetLoaderRegistry& GetLoaderRegistry() const { return m_Loaders; }
 
+        void Invalidate(AssetHandle handle) { m_Cache.Remove(handle); }
         void ClearCache();
         void ClearRegistry();
 

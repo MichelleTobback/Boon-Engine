@@ -26,42 +26,32 @@ SceneComponent& Boon::SceneComponent::operator=(const SceneComponent& other)
 // -----------------------------------------------------------------------------
 void SceneComponent::AttachTo(SceneComponent& p, bool keepWorld)
 {
-    GameObject owner = GetOwner();
-    GameObject parent = GetParent();
+    const GameObject owner = GetOwner();
+    GameObject next = p.GetOwner();
+    if (m_pScene != p.m_pScene || !owner.IsValid() || !next.IsValid() || GetParent() == next)
+        return;
+    for (auto ancestor = next; ancestor.IsValid(); ancestor = ancestor.GetParent())
+        if (ancestor == owner) return;
 
-    TransformComponent& transform = owner.GetTransform();
-
-    // Detach from previous parent (if any)
-    if (parent.IsValid())
-    {
-        auto& oldParentScene = parent.GetComponent<SceneComponent>();
-        oldParentScene.RemoveChild(owner);
-    }
-
-    // Reassign parent
-    m_Parent = p.GetOwner();
-    p.AddChild(GetOwner());
-
-    // Keep world transform if requested
+    auto& transform = GetOwner().GetTransform();
+    glm::vec3 scale, translation, skew;
+    glm::quat rotation;
+    glm::vec4 perspective;
     if (keepWorld)
     {
-        TransformComponent& parentTransform = GetParent().GetTransform();
-
-        // Convert world-space position to local-space position
-        const glm::mat4 parentWorldInv = glm::inverse(parentTransform.GetWorld());
-        glm::vec4 worldPos = glm::vec4(transform.GetWorldPosition(), 1.0f);
-        glm::vec4 localPos = parentWorldInv * worldPos;
-        transform.SetLocalPosition(glm::vec3(localPos));
-
-        // Convert world rotation to local rotation
-        glm::quat localRot = glm::inverse(parentTransform.GetWorldRotation()) * transform.GetWorldRotation();
-        transform.SetLocalRotation(localRot);
-
-        // Convert world scale to local scale
-        glm::vec3 localScale = transform.GetWorldScale() / parentTransform.GetWorldScale();
-        transform.SetLocalScale(localScale);
+        // Read both world matrices before changing any links or invalidating caches.
+        const auto parentWorld = next.GetTransform().GetWorld();
+        if (std::abs(glm::determinant(parentWorld)) < 1e-10f) return;
+        const auto local = glm::inverse(parentWorld) * transform.GetWorld();
+        if (!glm::decompose(local, scale, rotation, translation, skew, perspective)) return;
+        // A TRS cannot represent shear. Refuse the edit instead of distorting the object.
+        if (glm::length(skew) > .0001f) return;
     }
-
+    if (auto old = GetParent(); old.IsValid())
+        old.GetComponent<SceneComponent>().RemoveChild(owner);
+    m_Parent = next;
+    p.AddChild(owner);
+    if (keepWorld) transform.SetLocalTransform(translation, rotation, scale);
     transform.SetDirty(TransformComponent::TransformFlag::All, true);
 }
 
@@ -70,6 +60,7 @@ void SceneComponent::AttachTo(SceneComponent& p, bool keepWorld)
 // -----------------------------------------------------------------------------
 void SceneComponent::Detach(SceneComponent& child)
 {
+    if (child.m_pScene != m_pScene || child.GetParent() != GetOwner()) return;
     TransformComponent& childTransform = child.GetOwner().GetTransform();
 
     // Preserve child's world transform before detaching
@@ -83,7 +74,11 @@ void SceneComponent::Detach(SceneComponent& child)
     glm::vec3 scale, translation, skew;
     glm::quat rotation;
     glm::vec4 perspective;
-    glm::decompose(world, scale, rotation, translation, skew, perspective);
+    if (!glm::decompose(world, scale, rotation, translation, skew, perspective))
+    {
+        childTransform.SetDirty(TransformComponent::TransformFlag::All, true);
+        return;
+    }
 
     // Apply world transform as new local transform
     childTransform.SetLocalPosition(translation);
@@ -159,4 +154,11 @@ SceneComponent SceneComponent::GetRoot() const
 bool SceneComponent::IsRoot() const
 {
     return !GetParent().IsValid();
+}
+bool Boon::SceneComponent::HasFlagInHierarchy(EditorFlag flag) const
+{
+    if (EditorFlags & flag) return true;
+    for (auto parent = GetParent(); parent.IsValid(); parent = parent.GetParent())
+        if (parent.GetComponent<SceneComponent>().EditorFlags & flag) return true;
+    return false;
 }

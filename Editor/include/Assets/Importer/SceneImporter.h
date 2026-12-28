@@ -17,7 +17,7 @@ namespace Boon
             AssetLibrary& assetLib,
             const std::filesystem::path& sourcePath,
             const std::filesystem::path& exportPath,
-            const AssetMeta& meta) override
+            AssetMeta& meta) override
         {
             SceneAsset asset(meta.uuid);
             Buffer payload = AssetSerializer<SceneAsset>::Serialize(&asset);

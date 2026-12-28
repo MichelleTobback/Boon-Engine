@@ -4,6 +4,7 @@
 #include "Core/Delegate.h"
 #include "GameObjectID.h"
 #include "Physics/PhysicsWorld2D.h"
+#include "Physics/PhysicsWorld3D.h"
 #include "Reflection/BClass.h"
 
 #include <queue>
@@ -18,6 +19,7 @@ namespace Boon
 	using SceneRegistry = entt::registry;
 	using SceneID = UUID;
 
+	class SpatialAudio;
 	class Time;
 	struct EngineContext;
 	struct BClass;
@@ -122,6 +124,8 @@ namespace Boon
 		 */
 		void DestroyGameObject(GameObject object);
 
+		PhysicsWorld3D& GetPhysics3D() { return m_Physics3D; }
+
 		/**
 		 * @brief Access the underlying entt registry for this scene.
 		 *
@@ -193,6 +197,7 @@ namespace Boon
 
 	private:
 		friend class PhysicsWorld2D;
+		friend class PhysicsWorld3D;
 		friend class GameObject;
 		friend class SceneManager;
 		friend class SceneSerializer;
@@ -213,6 +218,8 @@ namespace Boon
 
 		std::unique_ptr<ECSLifecycleSystem> m_pECSlifecycle;
 		PhysicsWorld2D m_Physics2D;
+		std::unique_ptr<SpatialAudio> m_Audio;
+		PhysicsWorld3D m_Physics3D{ *this };
 
 		SceneRegistry m_Registry;
 

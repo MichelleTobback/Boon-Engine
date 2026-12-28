@@ -10,8 +10,8 @@ Boon::Camera::Camera(float fov, float near, float far)
 	BitFlag::Set(m_Dirty, CameraFlags::PerspectiveDirty, true);
 }
 
-Boon::Camera::Camera(float size, float, float near, float far)
-	: m_OrthoSize{ size }, m_Near{ near }, m_Far{ far }, m_Dirty{ true }, m_Type{ ProjectionType::Orthographic }
+Boon::Camera::Camera(float size, float aspectRatio, float near, float far)
+	: m_OrthoSize{ size }, m_AspectRatio{ aspectRatio > 0.f ? aspectRatio : 1.f }, m_Near{ near }, m_Far{ far }, m_Dirty{ true }, m_Type{ ProjectionType::Orthographic }
 {
 	BitFlag::Set(m_Dirty, CameraFlags::PerspectiveDirty, true);
 }
@@ -100,7 +100,8 @@ void Boon::Camera::SetOrthographic(float size, float aspectRatio, float near, fl
 {
 	m_Type = ProjectionType::Orthographic;
 	m_OrthoSize = size;
-	m_AspectRatio = aspectRatio;
+	if (aspectRatio > 0.f)
+		m_AspectRatio = aspectRatio;
 	m_Near = near;
 	m_Far = far;
 	BitFlag::Set(m_Dirty, CameraFlags::PerspectiveDirty, true);
@@ -108,14 +109,16 @@ void Boon::Camera::SetOrthographic(float size, float aspectRatio, float near, fl
 
 void Boon::Camera::SetAspectRatio(float aspectRatio)
 {
+	if (!(aspectRatio > 0.f) || m_AspectRatio == aspectRatio)
+		return;
 	m_AspectRatio = aspectRatio;
 	BitFlag::Set(m_Dirty, CameraFlags::PerspectiveDirty, true);
 }
 
 void Boon::Camera::SetAspectRatio(float width, float height)
 {
-	m_AspectRatio = width / height;
-	BitFlag::Set(m_Dirty, CameraFlags::PerspectiveDirty, true);
+	if (width > 0.f && height > 0.f)
+		SetAspectRatio(width / height);
 }
 
 void Boon::Camera::SetSize(float size)

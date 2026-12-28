@@ -7,8 +7,12 @@
 #include "Asset/SceneAsset.h"
 #include "Asset/PrefabAsset.h"
 #include "Asset/MaterialAsset.h"
+#include "Asset/MeshAsset.h"
+#include "Asset/AnimationControllerAsset.h"
+#include "Asset/AudioAsset.h"
 
 #include "Core/FileSystem.h"
+#include "Core/ServiceLocator.h"
 
 #include "BoonDebug/Logger.h"
 
@@ -44,6 +48,14 @@ namespace Boon
         AssetRefResolver::Unbind();
     }
 
+    // Each dynamically loaded game module has its own static resolver.
+    // Forward unbound lookups through the shared registry to the host library.
+    Asset* AssetRefResolver::ResolveFromHost(AssetHandle handle, AssetType type)
+    {
+        if (!ServiceLocator::Has<ResolveFn>()) return nullptr;
+        return ServiceLocator::Get<ResolveFn>()(handle, type);
+    }
+
     void AssetLibrary::BindAssetRefResolver()
     {
         AssetRefResolver::Bind(
@@ -62,6 +74,9 @@ namespace Boon
         RegisterAssetType<SceneAsset>();
         RegisterAssetType<PrefabAsset>();
         RegisterAssetType<MaterialAsset>();
+        RegisterAssetType<MeshAsset>();
+        RegisterAssetType<AnimationControllerAsset>();
+        RegisterAssetType<AudioAsset>();
     }
 
     void AssetLibrary::SetRuntimeAssetRoot(const std::filesystem::path& root)
@@ -333,8 +348,10 @@ namespace Boon
         return nullptr;
     }
 
-    Asset* AssetLibrary::LoadFromManifestEntry(const AssetManifestEntry& entry, AssetType expectedType)
+    Asset* AssetLibrary::LoadFromManifestEntry(const AssetManifestEntry& registered, AssetType expectedType)
     {
+        // A missing-asset callback can re-register the same UUID during this load.
+        const AssetManifestEntry entry = registered;
         if (!entry.IsValid() || entry.type != expectedType)
             return nullptr;
 
@@ -358,6 +375,12 @@ namespace Boon
                 meta.sourcePath = entry.logicalPath;
                 meta.runtimePath = entry.runtimePath;
 
+                // Cooked headers carry only identity and type. Keep editor import data.
+                if (const auto* existing = m_Registry.Get(entry.uuid); existing && existing->type == entry.type)
+                {
+                    meta.settings = existing->settings;
+                    meta.dependencies = existing->dependencies;
+                }
                 std::unique_ptr<Asset> loaded = loader->Load(payload, meta);
                 if (!loaded)
                     return nullptr;

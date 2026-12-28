@@ -16,7 +16,9 @@ namespace Boon
 		virtual void Unbind() override;
 
 		bool BindColor(uint32_t index, uint32_t slot) const override;
+		bool BindDepth(uint32_t slot) const override;
 		bool CopyPixelsTo(Framebuffer& destination, uint32_t index) const override;
+        bool CopyDepthAndIDTo(Framebuffer& destination) const override;
         glm::ivec4 PresentPixels(int width, int height) const override;
 		virtual void Resize(uint32_t width, uint32_t height) override;
 		virtual int ReadPixel(uint32_t attachmentIndex, int x, int y) override;

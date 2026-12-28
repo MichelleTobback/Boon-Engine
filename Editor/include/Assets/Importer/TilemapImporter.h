@@ -23,7 +23,7 @@ namespace Boon
             AssetLibrary& assetLib,
             const std::filesystem::path& sourcePath, 
             const std::filesystem::path& exportPath, 
-            const AssetMeta& meta) override
+            AssetMeta& meta) override
         {
             std::ifstream file(sourcePath);
             if (!file)

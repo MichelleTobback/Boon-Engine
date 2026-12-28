@@ -21,6 +21,7 @@ namespace Boon
 		virtual void SetData(Buffer& buffer) override;
 
 		virtual void Bind(uint32_t slot = 0) const override;
+        void SetAnisotropy(int level) override;
 
 		virtual bool operator==(const Texture& other) const override
 		{
@@ -29,7 +30,8 @@ namespace Boon
 	private:
 		TextureDescriptor m_Descriptor;
 
-		uint32_t m_RendererID;
+		int m_Anisotropy = 1;
+        uint32_t m_RendererID;
 		GLenum m_InternalFormat, m_DataFormat;
 	};
 }

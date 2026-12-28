@@ -2,6 +2,8 @@
 #include "Asset/Assets.h"
 
 #include <algorithm>
+#include <unordered_set>
+#include <BoonDebug/Logger.h>
 #include <system_error>
 
 namespace BoonEditor
@@ -44,7 +46,7 @@ namespace BoonEditor
                 return false;
 
             const std::string rel = outRelative.generic_string();
-            return !rel.starts_with("..");
+            return rel != "." && !outRelative.is_absolute() && *outRelative.begin() != "..";
         }
 
         static std::filesystem::path MakeUniquePath(std::filesystem::path path)
@@ -92,6 +94,9 @@ namespace BoonEditor
     void AssetDatabase::RegisterAsset(const std::string& path, AssetHandle handle, int rootIndex)
     {
         std::string cleanPath = Utils::NormalizePath(path);
+        if (!handle.IsValid()) return;
+        if (auto old = m_HandleToPath.find(handle); old != m_HandleToPath.end())
+            m_PathToHandle.erase(old->second.Path.generic_string());
         m_HandleToPath[handle].Path = cleanPath;
         m_HandleToPath[handle].Root = rootIndex;
         m_PathToHandle[cleanPath] = handle;
@@ -102,7 +107,7 @@ namespace BoonEditor
     {
         if (auto it = m_PathToHandle.find(Utils::NormalizePath(path)); it != m_PathToHandle.end())
             return it->second;
-        return {};
+        return UUID::Null;
     }
 
     const std::filesystem::path& AssetDatabase::GetPath(AssetHandle handle) const
@@ -115,6 +120,12 @@ namespace BoonEditor
         return empty;
     }
 
+    std::filesystem::path AssetDatabase::GetSourcePath(AssetHandle handle) const
+    {
+        auto it = m_HandleToPath.find(handle);
+        return it == m_HandleToPath.end() ? fs::path{} : it->second.SourcePath();
+    }
+
     void AssetDatabase::Remove(AssetHandle asset)
     {
         if (!asset.IsValid())
@@ -125,6 +136,11 @@ namespace BoonEditor
             return;
 
         const DatabasePath storedPath = it->second;
+        fs::path relative;
+        const auto& projectRoots = ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
+        if (storedPath.Root != 0 || projectRoots.empty() || storedPath.Path == m_StartupScene ||
+            !IsInsideRoot(storedPath.SourcePath(), projectRoots.front().sourceRoot, relative))
+        { Fail("Cannot delete a protected asset"); return; }
 
         const std::filesystem::path logicalPath = storedPath.Path.lexically_normal();
         const std::filesystem::path sourcePath = storedPath.SourcePath().lexically_normal();
@@ -153,7 +169,7 @@ namespace BoonEditor
                 const std::filesystem::path runtimePath =
                     (roots[storedPath.Root].runtimeRoot / meta.runtimePath).lexically_normal();
 
-                if (std::filesystem::exists(runtimePath))
+                if (IsInsideRoot(runtimePath, roots[storedPath.Root].runtimeRoot, relative) && runtimePath.extension() == ".basset" && std::filesystem::exists(runtimePath))
                     std::filesystem::remove(runtimePath, ec);
             }
         }
@@ -191,6 +207,12 @@ namespace BoonEditor
 
     void AssetDatabase::RemoveRecursively(const std::filesystem::path& folder)
     {
+        m_LastError.clear();
+        fs::path rel;
+        const auto& roots = ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
+        if (roots.empty() || !IsInsideRoot(folder, roots.front().sourceRoot, rel) || fs::is_symlink(folder) ||
+            (!m_StartupScene.empty() && IsInsideRoot(roots.front().sourceRoot / m_StartupScene, folder, rel)))
+        { Fail("Cannot delete this folder"); return; }
         std::vector<AssetHandle> toRemove;
 
         const auto folderPath =
@@ -201,7 +223,9 @@ namespace BoonEditor
             const auto assetPath =
                 path.SourcePath().lexically_normal().generic_string();
 
-            if (assetPath.starts_with(folderPath))
+            std::error_code relEc;
+            const auto rel = fs::relative(assetPath, folderPath, relEc);
+            if (!relEc && !rel.empty() && rel.generic_string() != ".." && !rel.generic_string().starts_with(".."))
                 toRemove.push_back(handle);
         }
 
@@ -214,172 +238,174 @@ namespace BoonEditor
         m_Dirty = true;
     }
 
-    AssetHandle AssetDatabase::Move(
-        const std::filesystem::path& from,
-        const std::filesystem::path& to)
+    bool AssetDatabase::Fail(std::string message)
     {
-        const std::string normalized =
-            Utils::NormalizePath(from.generic_string());
-
-        AssetHandle handle = GetHandle(normalized);
-
-        if (!handle.IsValid())
-        {
-            for (const auto& [candidateHandle, candidatePath] : m_HandleToPath)
-            {
-                if (Utils::NormalizePath(candidatePath.Path.generic_string()) == normalized ||
-                    Utils::NormalizePath(candidatePath.SourcePath().generic_string()) == normalized ||
-                    Utils::NormalizePath(candidatePath.FullPath().generic_string()) == normalized)
-                {
-                    handle = candidateHandle;
-                    break;
-                }
-            }
-        }
-
-        if (!handle.IsValid())
-            return {};
-
-        auto it = m_HandleToPath.find(handle);
-
-        if (it == m_HandleToPath.end())
-            return {};
-
-        DatabasePath& record = it->second;
-
-        std::filesystem::path oldSource =
-            record.SourcePath().lexically_normal();
-
-        std::filesystem::path newSource =
-            to.lexically_normal();
-
-        const auto& roots =
-            ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
-
-        if (record.Root < 0 ||
-            record.Root >= static_cast<int>(roots.size()))
-        {
-            return {};
-        }
-
-        if (std::filesystem::exists(newSource) &&
-            std::filesystem::is_directory(newSource))
-        {
-            newSource /= oldSource.filename();
-        }
-
-        std::filesystem::create_directories(
-            newSource.parent_path());
-        AssetDatabase::Get().MarkDirty();
-
-        std::error_code ec;
-
-        std::filesystem::rename(oldSource, newSource, ec);
-
-        if (ec)
-            return {};
-
-        std::filesystem::path oldMeta = oldSource;
-        oldMeta += ".meta";
-
-        std::filesystem::path newMeta = newSource;
-        newMeta += ".meta";
-
-        if (std::filesystem::exists(oldMeta))
-            std::filesystem::rename(oldMeta, newMeta, ec);
-
-        std::filesystem::path newLogical = std::filesystem::relative(newSource, roots[record.Root].sourceRoot);
-
-        AssetMeta meta = ServiceLocator::Get<AssetImporterRegistry>().LoadMeta(newSource);
-
-        if (meta.IsValid())
-        {
-            meta.sourcePath = newLogical.lexically_normal();
-
-            ServiceLocator::Get<AssetImporterRegistry>().WriteMeta(newSource, meta);
-        }
-
-        m_PathToHandle.erase(Utils::NormalizePath(record.Path.generic_string()));
-
-        record.Path = newLogical.lexically_normal();
-
-        m_PathToHandle[Utils::NormalizePath(record.Path.generic_string())] = handle;
-
-        RebuildAndSaveManifestForRoot(record.Root);
-
-        m_Dirty = true;
-
-        return handle;
+        m_LastError = std::move(message);
+        BOON_LOG_ERROR("Asset operation failed: {}", m_LastError);
+        return false;
     }
 
-    void AssetDatabase::MoveRecursively(const std::filesystem::path& from, const std::filesystem::path& to)
+    static bool ValidName(const std::string& name)
     {
-        const std::filesystem::path oldFolder = from.lexically_normal();
+        return !name.empty() && name.back() != '.' && name.back() != ' ' &&
+            name.find_first_of("<>:\"/\\|?*") == std::string::npos;
+    }
 
-        std::filesystem::path newFolder = to.lexically_normal();
-
-        if (std::filesystem::exists(newFolder) && std::filesystem::is_directory(newFolder))
-        {
-            newFolder /= oldFolder.filename();
-        }
-
-        std::filesystem::create_directories(newFolder.parent_path());
-        AssetDatabase::Get().MarkDirty();
-
-        std::error_code ec;
-
-        std::filesystem::rename(oldFolder, newFolder, ec);
-
-        if (ec)
-            return;
-
+    AssetHandle AssetDatabase::Move(const fs::path& from, const fs::path& to)
+    {
         const auto& roots = ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
-
-        for (auto& [handle, record] : m_HandleToPath)
+        if (roots.empty()) return UUID::Null;
+        const auto path = (roots.front().sourceRoot / from).lexically_normal();
+        fs::path rel;
+        if (!IsInsideRoot(path, roots.front().sourceRoot, rel))
         {
-            std::filesystem::path source = record.SourcePath().lexically_normal();
+            Fail("Source is outside project assets");
+            return UUID::Null;
+        }
+        const auto id = GetHandle(rel.generic_string());
+        return Relocate(path, to, false) ? id : UUID::Null;
+    }
 
-            std::filesystem::path rel = std::filesystem::relative(source, oldFolder, ec);
+    void AssetDatabase::MoveRecursively(const fs::path& from, const fs::path& to)
+    {
+        Relocate(from, to, true);
+    }
 
-            if (ec || rel.empty() || rel.generic_string().starts_with(".."))
-            {
-                continue;
-            }
+    bool AssetDatabase::Relocate(const fs::path& from, const fs::path& to, bool folder) try
+    {
+        m_LastError.clear();
+        auto& importer = ServiceLocator::Get<AssetImporterRegistry>();
+        if (importer.GetAssetRoots().empty()) return Fail("No project is open");
+        const auto& root = importer.GetAssetRoots().front().sourceRoot;
+        const auto source = (root / from).lexically_normal();
+        const auto dest = (root / to).lexically_normal();
+        fs::path oldKey, newKey;
+        if (!IsInsideRoot(source, root, oldKey) || !IsInsideRoot(dest, root, newKey) ||
+            fs::is_symlink(source) || fs::is_symlink(dest) || !ValidName(dest.filename().string()))
+            return Fail("Select a valid path inside the project Assets folder");
+        if (fs::exists(dest) || fs::exists(MetaPath(dest)) || Exists(newKey.generic_string()))
+            return Fail("Destination or its metadata already exists");
+        fs::path relative;
+        if (folder ? (!fs::is_directory(source) || IsInsideRoot(dest, source, relative)) :
+            (!fs::is_regular_file(source) || source.extension() != dest.extension()))
+            return Fail("Invalid destination or source type");
+        for (const auto& part : oldKey)
+            if (part.extension() == ".materials") return Fail("Move generated assets with their model");
+        for (const auto& part : newKey)
+            if (part.extension() == ".materials") return Fail("This folder is managed by the model importer");
 
-            std::filesystem::path movedSource = newFolder / rel;
+        const fs::path companion(source.string() + ".materials"), newCompanion(dest.string() + ".materials");
+        const bool bundle = !folder && fs::is_directory(companion);
+        if (bundle && (fs::exists(newCompanion) || fs::is_symlink(companion)))
+            return Fail("Cannot move the model's material folder");
+        struct Change { AssetMeta before, after; };
+        std::vector<Change> changes;
+        std::unordered_set<std::string> moved;
+        for (const auto& [id, record] : m_HandleToPath)
+        {
+            if (record.Root != 0) continue;
+            const auto path = record.SourcePath();
+            fs::path next;
+            if (folder && IsInsideRoot(path, source, relative)) next = dest / relative;
+            else if (!folder && path == source) next = dest;
+            else if (bundle && IsInsideRoot(path, companion, relative)) next = newCompanion / relative;
+            else continue;
+            if (record.Path == m_StartupScene) return Fail("Change the project startup scene first");
+            auto meta = importer.LoadMeta(path);
+            if (!meta.IsValid() || meta.uuid != id || !fs::is_regular_file(path) || fs::is_symlink(MetaPath(path)))
+                return Fail("Repair the source and metadata before moving " + record.Path.generic_string());
+            if (!folder && meta.type == AssetType::Mesh && source.parent_path() != dest.parent_path() &&
+                source.extension() != ".glb")
+                return Fail("Move the containing folder to preserve relative model resources");
+            auto changed = meta;
+            changed.sourcePath = next.lexically_relative(root);
+            changes.push_back({meta, changed});
+            moved.insert(record.Path.generic_string());
+        }
+        if (!folder && !moved.contains(oldKey.generic_string())) return Fail("Unregistered source asset");
 
-            std::filesystem::path newLogical = std::filesystem::relative(movedSource, roots[record.Root].sourceRoot);
-
-            m_PathToHandle.erase(Utils::NormalizePath(record.Path.generic_string()));
-
-            record.Path = newLogical.lexically_normal();
-
-            m_PathToHandle[Utils::NormalizePath(record.Path.generic_string())] = handle;
-
-            AssetMeta meta = ServiceLocator::Get<AssetImporterRegistry>().LoadMeta(movedSource);
-
-            if (meta.IsValid())
-            {
-                meta.sourcePath = record.Path;
-
-                ServiceLocator::Get<AssetImporterRegistry>().WriteMeta(movedSource, meta);
-            }
+        // Legacy atlases and tilemaps store literal logical paths, unlike AssetRef fields.
+        for (const auto& [id, record] : m_HandleToPath)
+        {
+            const auto* meta = m_pAssetLib->GetMeta(id);
+            if (!meta || (meta->type != AssetType::SpriteAtlas && meta->type != AssetType::Tilemap)) continue;
+            std::ifstream input(record.SourcePath());
+            if (!input) return Fail("Cannot check legacy asset references");
+            auto doc = nlohmann::json::parse(input);
+            const auto key = meta->type == AssetType::SpriteAtlas ? "texture" : "atlas";
+            if (moved.contains(Utils::NormalizePath(doc.value(key, std::string{}))))
+                return Fail("Update the path reference in " + record.Path.generic_string() + " first");
         }
 
-        for (int i = 0; i < static_cast<int>(roots.size()); ++i)
-            RebuildAndSaveManifestForRoot(i);
+        fs::create_directories(dest.parent_path());
+        std::vector<std::pair<fs::path, fs::path>> operations{{source, dest}};
+        if (!folder) operations.emplace_back(MetaPath(source), MetaPath(dest));
+        if (bundle) operations.emplace_back(companion, newCompanion);
+        size_t completed = 0, written = 0;
+        try
+        {
+            for (const auto& [a,b] : operations) { fs::rename(a,b); ++completed; }
+            for (const auto& change : changes)
+            {
+                if (!importer.WriteMeta(root / change.after.sourcePath, change.after))
+                    throw std::runtime_error("Cannot update the moved metadata");
+                ++written;
+                m_pAssetLib->RegisterMeta(change.after);
+            }
+            if (!RebuildAndSaveManifestForRoot(0)) throw std::runtime_error("Cannot publish project manifest");
+        }
+        catch (const std::exception& e)
+        {
+            bool restored = true;
+            while (written)
+            {
+                const auto& change = changes[--written];
+                m_pAssetLib->RegisterMeta(change.before);
+                restored &= importer.WriteMeta(root / change.after.sourcePath, change.before);
+            }
+            while (completed)
+            {
+                const auto& [a,b] = operations[--completed];
+                std::error_code ec;
+                fs::rename(b,a,ec);
+                restored &= !ec;
+            }
+            return Fail(restored ? e.what() : "Rollback incomplete. Verify source files and metadata.");
+        }
+        for (const auto& change : changes)
+            RegisterAsset(change.after.sourcePath.generic_string(), change.after.uuid, 0);
+        MarkDirty();
+        return true;
+    }
+    catch (const std::exception& e) { return Fail(e.what()); }
 
-        m_Dirty = true;
+    AssetHandle AssetDatabase::Rename(const fs::path& from, const std::string& name)
+    {
+        if (!ValidName(name)) { Fail("Invalid filename"); return UUID::Null; }
+        auto filename = fs::path(name);
+        if (filename.extension() != from.extension()) filename += from.extension();
+        return Move(from, from.parent_path() / filename);
+    }
+
+    AssetHandle AssetDatabase::Rename(AssetHandle id, const std::string& name)
+    {
+        return Rename(GetSourcePath(id), name);
+    }
+
+    void AssetDatabase::RenameFolder(const fs::path& from, const std::string& name)
+    {
+        if (!ValidName(name)) { Fail("Invalid folder name"); return; }
+        MoveRecursively(from, from.parent_path() / name);
     }
 
     AssetHandle AssetDatabase::Copy(AssetHandle asset, const std::filesystem::path& to)
     {
         if (!asset.IsValid())
-            return {};
+            return UUID::Null;
 
         auto it = m_HandleToPath.find(asset);
         if (it == m_HandleToPath.end())
-            return {};
+            return UUID::Null;
 
         const DatabasePath sourceRecord = it->second;
 
@@ -387,13 +413,13 @@ namespace BoonEditor
             sourceRecord.SourcePath().lexically_normal();
 
         if (!std::filesystem::exists(sourcePath))
-            return {};
+            return UUID::Null;
 
         const auto& roots =
             ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
 
         if (sourceRecord.Root < 0 || sourceRecord.Root >= static_cast<int>(roots.size()))
-            return {};
+            return UUID::Null;
 
         int targetRootIndex = sourceRecord.Root;
         std::filesystem::path targetSourcePath;
@@ -415,7 +441,7 @@ namespace BoonEditor
             }
 
             if (!foundRoot)
-                return {};
+                return UUID::Null;
 
             targetSourcePath = to.lexically_normal();
         }
@@ -434,7 +460,10 @@ namespace BoonEditor
         if (!targetSourcePath.has_extension())
             targetSourcePath.replace_extension(sourcePath.extension());
 
+        fs::path checked;
+        if (targetRootIndex != 0 || !IsInsideRoot(targetSourcePath, roots.front().sourceRoot, checked)) return UUID::Null;
         targetSourcePath = MakeUniquePath(targetSourcePath);
+        if (fs::exists(MetaPath(targetSourcePath))) return UUID::Null;
 
         std::filesystem::create_directories(targetSourcePath.parent_path());
         AssetDatabase::Get().MarkDirty();
@@ -443,7 +472,7 @@ namespace BoonEditor
         std::filesystem::copy_file(sourcePath, targetSourcePath, ec);
 
         if (ec)
-            return {};
+            return UUID::Null;
 
         AssetMeta sourceMeta =
             ServiceLocator::Get<AssetImporterRegistry>().LoadMeta(sourcePath);
@@ -453,7 +482,7 @@ namespace BoonEditor
             std::filesystem::path logicalPath;
 
             if (!IsInsideRoot(targetSourcePath, roots[targetRootIndex].sourceRoot, logicalPath))
-                return {};
+                return UUID::Null;
 
             AssetMeta copiedMeta = sourceMeta;
             copiedMeta.uuid = UUID();
@@ -470,7 +499,7 @@ namespace BoonEditor
                 targetSourcePath);
 
         if (!imported.IsValid())
-            return {};
+            return UUID::Null;
 
         RegisterAsset(
             imported.sourcePath.generic_string(),
@@ -540,6 +569,8 @@ namespace BoonEditor
         if (!std::filesystem::exists(from) || !std::filesystem::is_directory(from))
             return copied;
 
+        fs::path relative;
+        if (from == to || IsInsideRoot(to, from, relative)) return copied;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(from))
         {
             if (!entry.is_regular_file())
@@ -562,221 +593,6 @@ namespace BoonEditor
         m_Dirty = true;
         return copied;
     }
-    AssetHandle AssetDatabase::Rename(
-        const std::filesystem::path& from,
-        const std::string& newName)
-    {
-        const std::string normalized =
-            Utils::NormalizePath(from.generic_string());
-
-        AssetHandle handle = GetHandle(normalized);
-
-        if (!handle.IsValid())
-        {
-            for (const auto& [candidateHandle, candidatePath] : m_HandleToPath)
-            {
-                if (Utils::NormalizePath(candidatePath.Path.generic_string()) == normalized ||
-                    Utils::NormalizePath(candidatePath.SourcePath().generic_string()) == normalized ||
-                    Utils::NormalizePath(candidatePath.FullPath().generic_string()) == normalized)
-                {
-                    handle = candidateHandle;
-                    break;
-                }
-            }
-        }
-
-        if (!handle.IsValid())
-            return {};
-
-        auto it = m_HandleToPath.find(handle);
-
-        if (it == m_HandleToPath.end())
-            return {};
-
-        DatabasePath& record = it->second;
-
-        std::filesystem::path oldSource =
-            record.SourcePath().lexically_normal();
-
-        if (!std::filesystem::exists(oldSource))
-            return {};
-
-        std::filesystem::path newSource =
-            oldSource.parent_path() / newName;
-
-        if (!newSource.has_extension())
-            newSource.replace_extension(oldSource.extension());
-
-        if (std::filesystem::exists(newSource))
-            return {};
-
-        std::filesystem::path oldMeta = oldSource;
-        oldMeta += ".meta";
-
-        std::filesystem::path newMeta = newSource;
-        newMeta += ".meta";
-
-        std::error_code ec;
-
-        std::filesystem::rename(oldSource, newSource, ec);
-
-        if (ec)
-            return {};
-
-        if (std::filesystem::exists(oldMeta))
-            std::filesystem::rename(oldMeta, newMeta, ec);
-
-        const auto& roots =
-            ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
-
-        if (record.Root < 0 ||
-            record.Root >= static_cast<int>(roots.size()))
-        {
-            return {};
-        }
-
-        std::filesystem::path newLogical =
-            std::filesystem::relative(
-                newSource,
-                roots[record.Root].sourceRoot);
-
-        AssetMeta meta =
-            ServiceLocator::Get<AssetImporterRegistry>().LoadMeta(newSource);
-
-        if (meta.IsValid())
-        {
-            meta.sourcePath =
-                newLogical.lexically_normal();
-
-            ServiceLocator::Get<AssetImporterRegistry>()
-                .WriteMeta(newSource, meta);
-        }
-
-        m_PathToHandle.erase(
-            Utils::NormalizePath(record.Path.generic_string()));
-
-        record.Path =
-            newLogical.lexically_normal();
-
-        m_PathToHandle[
-            Utils::NormalizePath(record.Path.generic_string())] = handle;
-
-        RebuildAndSaveManifestForRoot(record.Root);
-
-        m_Dirty = true;
-
-        return handle;
-    }
-
-
-    AssetHandle AssetDatabase::Rename(AssetHandle asset, const std::string& newName)
-    {
-        auto it = m_HandleToPath.find(asset);
-        if (it == m_HandleToPath.end())
-            return {};
-
-        DatabasePath oldRecord = it->second;
-
-        std::filesystem::path oldSource = oldRecord.SourcePath();
-        std::filesystem::path newSource = oldSource.parent_path() / newName;
-
-        if (!newSource.has_extension())
-            newSource.replace_extension(oldSource.extension());
-
-        std::filesystem::rename(oldSource, newSource);
-
-        std::filesystem::path oldMeta = oldSource;
-        oldMeta += ".meta";
-
-        std::filesystem::path newMeta = newSource;
-        newMeta += ".meta";
-
-        if (std::filesystem::exists(oldMeta))
-            std::filesystem::rename(oldMeta, newMeta);
-
-        AssetMeta meta = ServiceLocator::Get<AssetImporterRegistry>().LoadMeta(newSource);
-
-        std::filesystem::path logicalPath =
-            std::filesystem::relative(
-                newSource,
-                ServiceLocator::Get<AssetImporterRegistry>()
-                .GetAssetRoots()[oldRecord.Root]
-                .sourceRoot);
-
-        meta.sourcePath = logicalPath.lexically_normal();
-
-        ServiceLocator::Get<AssetImporterRegistry>().WriteMeta(newSource, meta);
-
-        m_PathToHandle.erase(Utils::NormalizePath(oldRecord.Path.generic_string()));
-
-        oldRecord.Path = meta.sourcePath;
-        m_HandleToPath[asset] = oldRecord;
-
-        m_PathToHandle[Utils::NormalizePath(meta.sourcePath.generic_string())] = asset;
-
-        m_Dirty = true;
-
-        RebuildAndSaveManifestForRoot(oldRecord.Root);
-
-        return asset;
-    }
-
-    void AssetDatabase::RenameFolder(
-        const std::filesystem::path& from,
-        const std::string& newName)
-    {
-        std::filesystem::path oldFolder = from.lexically_normal();
-        std::filesystem::path newFolder = oldFolder.parent_path() / newName;
-
-        std::filesystem::rename(oldFolder, newFolder);
-
-        const auto& roots =
-            ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
-
-        for (auto& [handle, record] : m_HandleToPath)
-        {
-            std::filesystem::path sourcePath =
-                record.SourcePath().lexically_normal();
-
-            std::error_code ec;
-            std::filesystem::path relToOld =
-                std::filesystem::relative(sourcePath, oldFolder, ec);
-
-            if (ec || relToOld.empty() || relToOld.generic_string().starts_with(".."))
-                continue;
-
-            std::filesystem::path newSourcePath =
-                newFolder / relToOld;
-
-            std::filesystem::path newLogical =
-                std::filesystem::relative(
-                    newSourcePath,
-                    roots[record.Root].sourceRoot);
-
-            m_PathToHandle.erase(
-                Utils::NormalizePath(record.Path.generic_string()));
-
-            record.Path = newLogical.lexically_normal();
-
-            m_PathToHandle[
-                Utils::NormalizePath(record.Path.generic_string())] = handle;
-
-            AssetMeta meta =
-                ServiceLocator::Get<AssetImporterRegistry>().LoadMeta(newSourcePath);
-
-            if (meta.IsValid())
-            {
-                meta.sourcePath = record.Path;
-                ServiceLocator::Get<AssetImporterRegistry>().WriteMeta(newSourcePath, meta);
-            }
-        }
-
-        m_Dirty = true;
-
-        for (int i = 0; i < static_cast<int>(roots.size()); ++i)
-            RebuildAndSaveManifestForRoot(i);
-    }
-
     bool AssetDatabase::Exists(AssetHandle handle) const
     {
         return m_HandleToPath.find(handle) != m_HandleToPath.end();
@@ -842,7 +658,7 @@ namespace BoonEditor
         }
     }
 
-    void AssetDatabase::RebuildAndSaveManifestForRoot(int rootIndex)
+    bool AssetDatabase::RebuildAndSaveManifestForRoot(int rootIndex)
     {
         const auto& roots =
             ServiceLocator::Get<AssetImporterRegistry>().GetAssetRoots();
@@ -850,7 +666,7 @@ namespace BoonEditor
         if (rootIndex < 0 ||
             rootIndex >= static_cast<int>(roots.size()))
         {
-            return;
+            return false;
         }
 
         AssetManifest manifest;
@@ -871,7 +687,13 @@ namespace BoonEditor
             manifest.Add(*meta);
         }
 
-        manifest.SaveToFile(
-            roots[rootIndex].manifestPath);
+        const auto& path = roots[rootIndex].manifestPath;
+        const auto temp = path.string() + "." + std::to_string(UUID()) + ".tmp";
+        if (!manifest.SaveToFile(temp)) return false;
+        std::error_code ec;
+        fs::rename(temp, path, ec);
+        if (!ec) return true;
+        fs::remove(temp, ec);
+        return false;
     }
 }

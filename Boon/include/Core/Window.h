@@ -69,6 +69,7 @@ namespace Boon
 		 * @return False when the window should close, true otherwise.
 		 */
 		bool Update();
+        void RequestClose();
 
 		/**
 		 * @brief Get the native platform window handle.

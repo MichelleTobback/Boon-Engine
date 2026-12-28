@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(Editor LANGUAGES CXX)
+include(cmake/MeshImport.cmake)
 
 # --------------------------------------------------
 # Reflection for editor module
@@ -77,6 +78,7 @@ target_link_libraries(Editor
         BoonEngine
         BoonStaticModules
         BoonToolsCommon
+        assimp::assimp
         imgui
 )
 

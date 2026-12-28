@@ -50,7 +50,9 @@ namespace Boon
 		 * @param vertexInput Vertex input describing vertex/index buffers and layout.
 		 * @param indexCount Number of indices to draw. If zero, the vertexInput may provide a default.
 		 */
-		static void DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount = 0);
+		static void DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount = 0, uint32_t firstIndex = 0, uint32_t instanceCount = 1);
+		static float BeginGpuTimer();
+		static void EndGpuTimer();
 
 		/**
 		 * @brief Draw arrays (non-indexed) geometry.

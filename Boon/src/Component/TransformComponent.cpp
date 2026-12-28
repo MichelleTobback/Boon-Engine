@@ -90,7 +90,6 @@ void TransformComponent::SetLocalRotation(const glm::vec3& rotation)
     m_LocalEuler = rotation;
     m_LocalRotQ = glm::quat(glm::radians(rotation));
     SetDirty(TransformFlag::All, true);
-    SetDirty(TransformFlag::Scale, false);
 }
 
 void TransformComponent::SetLocalRotation(const glm::quat& rotation)
@@ -109,7 +108,6 @@ void TransformComponent::SetLocalRotation(const glm::quat& rotation)
     }
 
     SetDirty(TransformFlag::All, true);
-    SetDirty(TransformFlag::Scale, false);
 }
 
 void TransformComponent::SetLocalScale(float x, float y, float z)

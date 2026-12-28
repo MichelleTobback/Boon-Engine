@@ -3,6 +3,16 @@
 #include <Core/Application.h>
 
 #include <iostream>
+#include <algorithm>
+#include <cctype>
+#include <Assets/Importer/AssetImporterRegistry.h>
+#include <Assets/Importer/ShaderImporter.h>
+#include <Assets/Importer/MeshImporter.h>
+#include <Assets/Importer/AnimationControllerImporter.h>
+#include <Assets/Importer/MaterialImporter.h>
+#include <Assets/Importer/TextureImporter.h>
+#include <Assets/Importer/AudioImporter.h>
+#include <Assets/Importer/PrefabImporter.h>
 
 using namespace BoonEditor;
 
@@ -45,6 +55,46 @@ Boon::ProjectConfig ProjectConfigFromArgs(int argc, char** argv)
 
 int Run(int argc, char** argv)
 {
+    if (argc == 3 && std::string_view(argv[2]) == "--import-3d")
+    {
+        auto project = Boon::ProjectLoader::LoadFromFile(std::filesystem::absolute(argv[1]));
+        if (!project.Succeeded()) return 2;
+        const auto& config = project.Value.Runtime;
+        const auto output = config.ProjectRoot / "generated/Assets";
+        for (const auto& source : { config.EngineContentRoot, config.AssetsRoot })
+        {
+            const auto root = output / (source == config.AssetsRoot ? "Game" : "Engine");
+            Boon::AssetLibrary assets(root);
+            assets.LoadManifest(root / "AssetManifest.json");
+            Boon::AssetImporterRegistry importer;
+            importer.AddAssetRoot(source, root);
+            importer.BindToAssetLibrary(assets);
+            importer.RegisterImporter<Boon::ShaderImporter>();
+            importer.RegisterImporter<Boon::MeshImporter>();
+            importer.RegisterImporter<Boon::AnimationControllerImporter>();
+            importer.RegisterImporter<Boon::Texture2DImporter>();
+            importer.RegisterImporter<Boon::MaterialImporter>();
+            importer.RegisterImporter<Boon::AudioImporter>();
+            importer.RegisterImporter<Boon::PrefabImporter>();
+            for (const auto& file : std::filesystem::recursive_directory_iterator(source))
+            {
+                if (!file.is_regular_file()) continue;
+                const auto& path = file.path();
+                auto ext = path.extension().string();
+                std::transform(ext.begin(), ext.end(), ext.begin(),
+                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                // Individual GLSL stage sources are not complete BSL programs.
+                if (ext != ".bsl" && ext != ".bmat" && ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".hdr" &&
+                    ext != ".obj" && ext != ".fbx" && ext != ".gltf" && ext != ".glb" && ext != ".banim" && ext != ".wav" && ext != ".prefab") continue;
+                if (!importer.Import(path).IsValid())
+                {
+                    std::cerr << "Import failed for " << path << std::endl;
+                    return 3;
+                }
+            }
+        }
+        return 0;
+    }
     Boon::ProjectConfig config = ProjectConfigFromArgs(argc, argv);
     config.Runtime.Window.bBorderless = true;
 

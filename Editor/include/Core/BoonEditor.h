@@ -8,7 +8,21 @@
 namespace BoonEditor
 {
 	using SceneContext = ObjectContext<Boon::Scene*>;
-	using GameObjectContext = ObjectContext<Boon::GameObject>;
+	class GameObjectContext final : public ObjectContext<Boon::GameObject>
+    {
+    public:
+        void Set(const Boon::GameObject& primary)
+        {
+            Additional.clear();
+            ObjectContext::Set(primary);
+        }
+        void SetGroup(const Boon::GameObject& primary, std::vector<Boon::UUID> additional)
+        {
+            Additional = std::move(additional);
+            ObjectContext::Set(primary);
+        }
+        std::vector<Boon::UUID> Additional;
+    };
 	using AssetContext = ObjectContext<Boon::AssetHandle>;
 
 	enum class EditorPlayState

@@ -8,13 +8,13 @@ using namespace BoonEditor;
 using namespace Boon;
 
 BoonEditor::EditorCamera::EditorCamera(EditorContext* context, float width, float height)
-    : EditorCamera(context, 2.f, width / height, 0.1f, 10.f){}
+    : EditorCamera(context, 2.f, height > 0 ? width / height : 1.f, 0.1f, 10.f){}
 
 BoonEditor::EditorCamera::EditorCamera(EditorContext* context, float size, float aspectRatio, float near, float far)
-    : EditorObject(context), m_OrthoCamera{ size, aspectRatio, near, far }, m_PerspCamera{}
+    : EditorObject(context), m_OrthoCamera{ size, aspectRatio, near, far }, m_PerspCamera{65.f, .05f, 500.f}
 {
     m_OrthoTransform.SetLocalPosition(0.f, 0.f, 1.f);
-    m_PerspTransform.SetLocalPosition(0.f, 0.f, 1.f);
+    m_PerspTransform.SetLocalPosition(0.f, 2.f, 5.f);
 }
 
 BoonEditor::EditorCamera::~EditorCamera(){}
@@ -37,6 +37,7 @@ void BoonEditor::EditorCamera::Update()
 
 void BoonEditor::EditorCamera::Resize(float width, float height)
 {
+    if (width <= 0 || height <= 0) return;
     float aspect = width / height;
     m_OrthoCamera.SetAspectRatio(aspect);
     m_PerspCamera.SetAspectRatio(aspect);
@@ -47,44 +48,21 @@ void BoonEditor::EditorCamera::UpdatePerspectiveController()
     Input& input{ *GetContext().GetEngineContext().Input };
     Time& time{ *GetContext().GetEngineContext().Time };
 
-    static glm::vec2 prevMousePos = { input.GetMouseX(), input.GetMouseY() };
-    glm::vec2 mousePos = { input.GetMouseX(), input.GetMouseY() };
+    if (!input.IsMouseHeld(Mouse::ButtonRight)) return;
 
-    if (m_Active)
-    {
-        glm::vec3 forwardVector = m_PerspTransform.GetForward();
-        glm::vec3 rightVector = m_PerspTransform.GetRight();
-        glm::vec3 upVector = m_PerspTransform.GetUp();
-        const float moveSpeed = input.IsKeyHeld(Key::LeftShift) ? 5.f : 1.6f;
-        const float rotateSpeed = 15.0f;
-        const float dt = time.GetDeltaTime();
-
-        // Movement
-        if (input.IsKeyHeld(Key::W))
-            m_PerspTransform.Translate(dt * moveSpeed * forwardVector);
-        if (input.IsKeyHeld(Key::S))
-            m_PerspTransform.Translate(-dt * moveSpeed * forwardVector);
-        if (input.IsKeyHeld(Key::A))
-            m_PerspTransform.Translate(-dt * moveSpeed * rightVector);
-        if (input.IsKeyHeld(Key::D))
-            m_PerspTransform.Translate(dt * moveSpeed * rightVector);
-
-        // Mouse rotation handling
-        glm::vec2 deltaMouse = mousePos - prevMousePos;
-        if (input.IsMouseHeld(Mouse::ButtonRight) && input.IsMouseHeld(Mouse::ButtonLeft))
-        {
-            m_PerspTransform.Translate({ dt * deltaMouse.x, dt * deltaMouse.y, 0.f }); // Elevate the camera
-        }
-        else if (input.IsMouseHeld(Mouse::ButtonRight))
-        {
-            // Apply rotation
-            float yaw = rotateSpeed * dt * -deltaMouse.x;
-            float pitch = rotateSpeed * dt * -deltaMouse.y;
-            m_PerspTransform.Rotate(pitch, yaw, 0.0f);
-        }
-    }
-
-    prevMousePos = mousePos;
+    const float step = time.GetDeltaTime() * (input.IsKeyHeld(Key::LeftShift) ? 10.f : 3.2f);
+    const auto motion = input.GetMouseDelta();
+    auto angles = m_PerspTransform.GetLocalEulerRotation();
+    angles.x = glm::clamp(angles.x - motion.y * .16f, -89.f, 89.f);
+    angles.y -= motion.x * .16f;
+    m_PerspTransform.SetLocalRotation(angles);
+    auto axis = [&](KeyCode positive, KeyCode negative) {
+        return float(input.IsKeyDown(positive)) - float(input.IsKeyDown(negative));
+    };
+    const auto move = m_PerspTransform.GetForward() * axis(Key::W, Key::S)
+        + m_PerspTransform.GetRight() * axis(Key::D, Key::A)
+        + glm::vec3(0, axis(Key::E, Key::Q), 0);
+    m_PerspTransform.Translate(step * move / glm::max(1.f, glm::length(move)));
 }
 
 void BoonEditor::EditorCamera::UpdateOrthographicController()

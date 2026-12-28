@@ -30,6 +30,10 @@
 #include <Assets/Importer/SceneImporter.h>
 #include <Assets/Importer/TilemapImporter.h>
 #include <Assets/Importer/MaterialImporter.h>
+#include <Assets/Importer/MeshImporter.h>
+#include <Assets/Importer/AnimationControllerImporter.h>
+#include <Assets/Importer/AudioImporter.h>
+#include <Assets/Importer/PrefabImporter.h>
 
 #include "Assets/AssetDirectoryScanner.h"
 
@@ -50,6 +54,7 @@
 
 #include <Component/NameComponent.h>
 #include <Component/CameraComponent.h>
+#include <Component/MeshRendererComponent.h>
 #include <Component/SpriteRendererComponent.h>
 #include <Component/SpriteAnimatorComponent.h>
 #include <Component/BoxCollider2D.h>
@@ -120,8 +125,13 @@ void EditorState::OnEnter()
 	importer.RegisterImporter<SceneImporter>();
 	importer.RegisterImporter<TilemapImporter>();
 	importer.RegisterImporter<MaterialImporter>();
+	importer.RegisterImporter<MeshImporter>();
+	importer.RegisterImporter<AnimationControllerImporter>();
+	importer.RegisterImporter<AudioImporter>();
+	importer.RegisterImporter<PrefabImporter>();
 
 	AssetDatabase::Get().Init(assetLib);
+	AssetDatabase::Get().SetStartupScene(config.StartupScene);
 
 	m_PRenderer = std::make_unique<EditorRenderer>(m_Context.m_CurrentProject, assetLib.Load<Texture2DAsset>("Resources/BoonEngine.png").Instance());
 	m_PRenderer->SetMenuBarCallback(std::bind(&EditorState::RenderMenuBar, this));
@@ -129,7 +139,7 @@ void EditorState::OnEnter()
 	SceneManager& sceneManager = *ctx.Scenes;
 	Scene& scene = sceneManager.CreateScene("Game");
 
-	m_Context.CreateObject<AssetDirectoryScanner>(0, 1.f);
+	auto& projectScanner = m_Context.CreateObject<AssetDirectoryScanner>(0, 1.f);
 	m_Context.CreateObject<AssetDirectoryScanner>(1, 1.f);
 
 	ViewportPanel& viewport = m_Context.CreateWidget<ViewportPanel>("Viewport", &m_SceneContext, &m_SelectionContext);
@@ -142,7 +152,7 @@ void EditorState::OnEnter()
 	assetEditor.RegisterEditor(new MaterialEditorPanel(&m_Context, "material"));
 	m_pSelectedAsset = &assetEditor.GetContext();
 
-	m_Context.CreateWidget<ContentBrowser>("content", m_pSelectedAsset);
+	m_Context.CreateWidget<ContentBrowser>("content", m_pSelectedAsset, projectScanner);
 	m_Context.CreateWidget<PropertiesPanel>("properties", &m_SelectionContext);
 	m_Context.CreateWidget<ScenePanel>("scene",  &m_SceneContext, &m_SelectionContext);
 	m_Context.CreateWidget<NetworkPanel>("network");
@@ -159,6 +169,7 @@ void EditorState::OnEnter()
 	m_SceneChangedEvent = eventBus.Subscribe<SceneChangedEvent>([&sceneManager, this](const SceneChangedEvent& e)
 		{
 			Scene& scene = sceneManager.GetActiveScene();
+			m_Context.GetCommandQueue()->Clear();
 			m_SceneContext.Set(&scene);
 			m_SelectionContext.Set(GameObject());
 		});
@@ -193,6 +204,8 @@ void EditorState::OnEnter()
 
 	SceneSerializer serializer(scene);
 	serializer.Deserialize(config.AssetsRoot / config.StartupScene);
+    if (!scene.GetAllGameObjectsWith<MeshRendererComponent>().empty())
+        viewport.GetCamera().SetMode(Camera::ProjectionType::Perspective);
 
 	sceneManager.SetActiveScene(scene.GetID(), false);
 
@@ -211,10 +224,13 @@ void EditorState::OnUpdate()
 	}
 
 	Input& input = *ctx.Input;
-	if (input.IsKeyHeld(Boon::Key::LeftControl)
-		&& input.IsKeyPressed(Boon::Key::Z))
+	if (!ImGui::GetIO().WantTextInput && input.IsKeyHeld(Boon::Key::LeftControl))
 	{
-		m_Context.GetCommandQueue()->RequestUndo();
+		if (input.IsKeyPressed(Boon::Key::Y) ||
+			(input.IsKeyHeld(Boon::Key::LeftShift) && input.IsKeyPressed(Boon::Key::Z)))
+			m_Context.GetCommandQueue()->RequestRedo();
+		else if (input.IsKeyPressed(Boon::Key::Z))
+			m_Context.GetCommandQueue()->RequestUndo();
 	}
 }
 
@@ -396,7 +412,9 @@ void EditorState::OnRender()
 		pPanel->RenderUI();
 	}
 	
-	m_DragDrop.Process();
+	auto released = m_Context.GetWidget<ContentBrowser>("content").ConsumeAssetRelease();
+    if (released.IsValid()) m_Context.GetWidget<ViewportPanel>("Viewport").PlaceDroppedPrefab(released);
+    m_DragDrop.Process();
 	m_PRenderer->EndFrame();
 
 	m_Context.GetCommandQueue()->Execute();
@@ -438,6 +456,8 @@ void EditorState::OnStopPlay()
 
 	m_PlayState = EditorPlayState::Edit;
 
+	m_Context.GetCommandQueue()->Clear();
+	m_SelectionContext.Set(GameObject());
 	SceneID sceneId = m_SceneContext.Get()->GetID();
 	m_SceneContext.Set(m_pSelectedScene);
 	ctx.Scenes->SetActiveScene(m_SceneContext.Get()->GetID(), false);

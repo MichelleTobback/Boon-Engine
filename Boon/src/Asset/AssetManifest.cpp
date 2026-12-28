@@ -24,9 +24,11 @@ namespace Boon
             return;
 
         AssetManifestEntry stored = entry;
-        stored.logicalPath = FileSystem::Normalize(stored.logicalPath);
-        stored.runtimePath = FileSystem::Normalize(stored.runtimePath);
+        stored.logicalPath = FileSystem::NormalizeLexical(stored.logicalPath);
+        stored.runtimePath = FileSystem::NormalizeLexical(stored.runtimePath);
 
+        // Re-registering a moved asset must retire its previous lookup keys.
+        Remove(stored.uuid);
         m_ByHandle[stored.uuid] = stored;
 
         if (!stored.logicalPath.empty())
@@ -54,10 +56,16 @@ namespace Boon
             return false;
 
         if (!it->second.logicalPath.empty())
-            m_LogicalPathToHandle.erase(NormalizePathKey(it->second.logicalPath));
+        {
+            auto key = m_LogicalPathToHandle.find(NormalizePathKey(it->second.logicalPath));
+            if (key != m_LogicalPathToHandle.end() && key->second == handle) m_LogicalPathToHandle.erase(key);
+        }
 
         if (!it->second.runtimePath.empty())
-            m_RuntimePathToHandle.erase(NormalizePathKey(it->second.runtimePath));
+        {
+            auto key = m_RuntimePathToHandle.find(NormalizePathKey(it->second.runtimePath));
+            if (key != m_RuntimePathToHandle.end() && key->second == handle) m_RuntimePathToHandle.erase(key);
+        }
 
         m_ByHandle.erase(it);
         return true;

@@ -30,7 +30,7 @@ bool Boon::GameObject::IsActive() const
 
 void Boon::GameObject::AttachToGameObject(GameObject parent, bool keepWorld)
 {
-	return GetComponent<SceneComponent>().AttachTo(parent.GetComponent<SceneComponent>(), keepWorld);
+	AttachTo(parent, keepWorld);
 }
 
 void Boon::GameObject::DetachGameObject(GameObject child)
@@ -116,6 +116,12 @@ const std::vector<GameObject> Boon::GameObject::GetChildren() const
 
 void Boon::GameObject::AttachTo(GameObject parent, bool keepWorld)
 {
+	if (!IsValid()) return;
+	if (!parent.IsValid())
+	{
+		DetachFromParent();
+		return;
+	}
 	GetComponent<SceneComponent>().AttachTo(parent.GetComponent<SceneComponent>(), keepWorld);
 }
 

@@ -6,6 +6,12 @@
 
 namespace Boon
 {
+    OpenGLCommandList::~OpenGLCommandList()
+    {
+#if !defined(BOON_PLATFORM_WEB) && !defined(BOON_PLATFORM_ANDROID)
+        if (m_TimerQueries[0]) glDeleteQueries(4, m_TimerQueries);
+#endif
+    }
     void OpenGLCommandList::BeginFrame()
     {
     }
@@ -33,20 +39,61 @@ namespace Boon
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     }
 
-    void OpenGLCommandList::DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount)
+    void OpenGLCommandList::DrawIndexed(const std::shared_ptr<VertexInput>& vertexInput, uint32_t indexCount, uint32_t firstIndex, uint32_t instanceCount)
     {
-        if (!vertexInput || !vertexInput->GetIndexBuffer())
+        if (!instanceCount || !vertexInput || !vertexInput->GetIndexBuffer())
             return;
 
         const uint32_t count =
             indexCount ? indexCount : vertexInput->GetIndexBuffer()->GetCount();
 
-        if (count == 0)
+        if (count == 0 || firstIndex >= vertexInput->GetIndexBuffer()->GetCount() ||
+            count > vertexInput->GetIndexBuffer()->GetCount() - firstIndex)
             return;
 
         vertexInput->Bind();
 
-        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_INT, nullptr);
+        const void* offset = reinterpret_cast<const void*>(static_cast<uintptr_t>(firstIndex) * sizeof(uint32_t));
+        if (instanceCount > 1) glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_INT, offset, instanceCount);
+        else glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_INT, offset);
+    }
+
+    float OpenGLCommandList::BeginGpuTimer()
+    {
+#if defined(BOON_PLATFORM_WEB) || defined(BOON_PLATFORM_ANDROID)
+        return 0.f;
+#else
+        if (!m_TimerQueries[0]) glGenQueries(4, m_TimerQueries);
+        float last = 0.f;
+        while (m_TimerIssued)
+        {
+            GLuint available = 0;
+            glGetQueryObjectuiv(m_TimerQueries[m_TimerRead], GL_QUERY_RESULT_AVAILABLE, &available);
+            if (!available) break;
+            GLuint64 ns = 0;
+            glGetQueryObjectui64v(m_TimerQueries[m_TimerRead], GL_QUERY_RESULT, &ns);
+            last = float(ns) / 1000000.f;
+            m_TimerRead = (m_TimerRead + 1) % 4;
+            --m_TimerIssued;
+        }
+        if (!m_Active && m_TimerIssued < 4)
+        {
+            glBeginQuery(GL_TIME_ELAPSED, m_TimerQueries[m_TimerWrite]);
+            m_Active = true;
+        }
+        return last;
+#endif
+    }
+
+    void OpenGLCommandList::EndGpuTimer()
+    {
+#if !defined(BOON_PLATFORM_WEB) && !defined(BOON_PLATFORM_ANDROID)
+        if (!m_Active) return;
+        glEndQuery(GL_TIME_ELAPSED);
+        m_Active = false;
+        m_TimerWrite = (m_TimerWrite + 1) % 4;
+        ++m_TimerIssued;
+#endif
     }
 
     void OpenGLCommandList::DrawArrays(const std::shared_ptr<VertexInput>& vertexInput, uint32_t vertexCount)

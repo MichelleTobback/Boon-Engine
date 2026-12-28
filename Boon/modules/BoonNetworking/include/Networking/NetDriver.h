@@ -53,6 +53,8 @@ namespace Boon
          * @brief Per-frame update for the network driver.
          */
         virtual void Update() = 0;
+        // Leave the transport alive long enough to deliver the close handshake.
+        virtual void Disconnect() {}
 
         // -----------------------------------------------------------------
         // Send
@@ -150,6 +152,14 @@ namespace Boon
         virtual bool IsServer() const = 0;
 
         virtual bool IsRunning() const = 0;
+        // Zero rate retains per-frame dirty replication for legacy projects.
+        virtual uint32_t GetServerTick() const { return 0; }
+        virtual uint8_t GetSnapshotRate() const { return 0; }
+        virtual void AcceptSnapshot(uint32_t tick, uint8_t rate) {}
+        virtual double GetSnapshotTimeMs() const { return 0; }
+        virtual double GetSmoothedRemoteTimeMs() const { return 0; }
+        virtual float GetRoundTripTimeMs() const { return 0; }
+        virtual std::string GetNetworkStatus() const { return {}; }
 
         static std::unique_ptr<NetDriver> Create();
     };

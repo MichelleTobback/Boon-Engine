@@ -1,8 +1,10 @@
 #pragma once
 #include "EditorPanel.h"
 #include "Core/BoonEditor.h"
+#include "Core/SceneEditing.h"
 
 #include <memory>
+#include <unordered_set>
 
 namespace Boon
 {
@@ -26,10 +28,15 @@ namespace BoonEditor
 
 	private:
 		void DrawGameObjectNode(GameObject gameObject);
-		GameObject AddGameObjectPopup(GameObject parent);
+		void AddGameObjectPopup(GameObject parent);
 
 		SceneContext* m_pSceneContext;
 		GameObjectContext* m_pSelectionContext;
 		UUID m_DraggedGameObject{ 0u };
+        std::unordered_set<UUID> m_Selected;
+        char m_Filter[96]{};
+        void DuplicateSelection();
+        void Reparent(GameObject object, GameObject parent);
+        void DeleteSelection();
 	};
 }

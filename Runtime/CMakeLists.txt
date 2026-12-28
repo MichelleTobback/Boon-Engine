@@ -43,6 +43,8 @@ add_executable(Runtime
 add_dependencies(Runtime GenerateReflection)
 
 target_compile_features(Runtime PRIVATE cxx_std_20)
+# Generated reflection instantiates an EnTT storage for each component.
+set_property(SOURCE ${RUNTIME_GENERATED_CPP} APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
 
 target_compile_definitions(Runtime PRIVATE BOON_MODULE_NAME=Runtime)
 

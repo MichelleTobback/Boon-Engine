@@ -17,7 +17,7 @@ namespace Boon
             AssetLibrary& assetLib,
             const std::filesystem::path& sourcePath,
             const std::filesystem::path& exportPath,
-            const AssetMeta& meta) = 0;
+            AssetMeta& meta) = 0;
 
         virtual bool ExportToFile(const std::filesystem::path&, Asset*)
         {

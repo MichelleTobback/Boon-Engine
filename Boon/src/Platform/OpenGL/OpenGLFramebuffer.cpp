@@ -9,6 +9,11 @@
 using namespace Boon;
 
 static constexpr uint32_t s_MaxFramebufferSize = 8192;
+#if defined(BOON_PLATFORM_WEB) || defined(BOON_PLATFORM_ANDROID)
+static constexpr size_t s_MaxDrawBuffers = 4;
+#else
+static constexpr size_t s_MaxDrawBuffers = 5;
+#endif
 
 namespace Utils
 {
@@ -136,6 +141,9 @@ namespace Utils
                 nullptr);
 
             SetDefaultTextureParameters();
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
 
         glFramebufferTexture2D(
@@ -151,6 +159,7 @@ namespace Utils
         switch (format)
         {
         case FramebufferTextureFormat::RGBA8:       return GL_RGBA8;
+        case FramebufferTextureFormat::RGBA16F:     return GL_RGBA16F;
         case FramebufferTextureFormat::RED_INTEGER: return GL_R32I;
         default:                                    return GL_NONE;
         }
@@ -161,6 +170,7 @@ namespace Utils
         switch (format)
         {
         case FramebufferTextureFormat::RGBA8:       return GL_RGBA;
+        case FramebufferTextureFormat::RGBA16F:     return GL_RGBA;
         case FramebufferTextureFormat::RED_INTEGER: return GL_RED_INTEGER;
         default:                                    return GL_NONE;
         }
@@ -171,6 +181,7 @@ namespace Utils
         switch (format)
         {
         case FramebufferTextureFormat::RGBA8:       return GL_UNSIGNED_BYTE;
+        case FramebufferTextureFormat::RGBA16F:     return GL_FLOAT;
         case FramebufferTextureFormat::RED_INTEGER: return GL_INT;
         default:                                    return GL_UNSIGNED_BYTE;
         }
@@ -285,22 +296,16 @@ void OpenGLFramebuffer::Invalidate()
 
     if (m_ColorAttachments.size() > 1)
     {
-        std::array<GLenum, 4> buffers =
-        {
-            GL_COLOR_ATTACHMENT0,
-            GL_COLOR_ATTACHMENT1,
-            GL_COLOR_ATTACHMENT2,
-            GL_COLOR_ATTACHMENT3
-        };
-
-        glDrawBuffers(
-            static_cast<GLsizei>(m_ColorAttachments.size()),
-            buffers.data());
+        std::array<GLenum, s_MaxDrawBuffers> buffers{};
+        const size_t count = std::min(m_ColorAttachments.size(), buffers.size());
+        for (size_t i = 0; i < count; ++i) buffers[i] = GL_COLOR_ATTACHMENT0 + GLenum(i);
+        glDrawBuffers(static_cast<GLsizei>(count), buffers.data());
     }
     else if (m_ColorAttachments.empty())
     {
 #if !defined(BOON_PLATFORM_WEB)
         glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
 #endif
     }
 
@@ -409,6 +414,8 @@ void OpenGLFramebuffer::ClearAttachment(uint32_t attachmentIndex, int value)
 
 void Boon::OpenGLFramebuffer::ClearDepthAttachment()
 {
+    // Clears respect the write mask left by the last pass (e.g. Canvas2D).
+    glDepthMask(GL_TRUE);
     glClear(GL_DEPTH_BUFFER_BIT);
 }
 
@@ -447,6 +454,18 @@ bool OpenGLFramebuffer::BindColor(uint32_t index, uint32_t slot) const
     return true;
 }
 
+bool OpenGLFramebuffer::BindDepth(uint32_t slot) const
+{
+    if (m_Desc.Samples != 1 || !m_DepthAttachment)
+        return false;
+    GLint active = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glActiveTexture(GL_TEXTURE0 + slot);
+    glBindTexture(GL_TEXTURE_2D, m_DepthAttachment);
+    glActiveTexture(active);
+    return true;
+}
+
 glm::ivec4 OpenGLFramebuffer::PresentPixels(int w, int h) const
 {
     if (w <= 0 || h <= 0 || m_ColorAttachments.empty() || m_Desc.Samples != 1) return {};
@@ -472,7 +491,7 @@ glm::ivec4 OpenGLFramebuffer::PresentPixels(int w, int h) const
 bool OpenGLFramebuffer::CopyPixelsTo(Framebuffer& destination, uint32_t index) const
 {
     auto* dst = dynamic_cast<OpenGLFramebuffer*>(&destination);
-    if (!dst || dst == this || dst->m_ColorAttachments.size()>4 || m_Desc.Samples != 1 || dst->m_Desc.Samples != 1 ||
+    if (!dst || dst == this || dst->m_ColorAttachments.size() > s_MaxDrawBuffers || m_Desc.Samples != 1 || dst->m_Desc.Samples != 1 ||
         index >= m_ColorAttachments.size() || index >= dst->m_ColorAttachments.size() ||
         m_ColorAttachmentDescriptors[index].TextureFormat != dst->m_ColorAttachmentDescriptors[index].TextureFormat)
         return false;
@@ -491,9 +510,45 @@ bool OpenGLFramebuffer::CopyPixelsTo(Framebuffer& destination, uint32_t index) c
     glDrawBuffer(GL_COLOR_ATTACHMENT0 + index);
     glBlitFramebuffer(0,0,sw,sh,x,y,x+dw,y+dh,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     glReadBuffer(previous);
-    GLenum buffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
+    GLenum buffers[s_MaxDrawBuffers]{};
+    for (size_t i = 0; i < dst->m_ColorAttachments.size(); ++i) buffers[i] = GL_COLOR_ATTACHMENT0 + GLenum(i);
     glDrawBuffers(GLsizei(dst->m_ColorAttachments.size()),buffers);
     glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);
+    return true;
+}
+
+bool OpenGLFramebuffer::CopyDepthAndIDTo(Framebuffer& destination) const
+{
+    auto* dst = dynamic_cast<OpenGLFramebuffer*>(&destination);
+    if (!dst || dst == this || m_Desc.Samples != 1 || dst->m_Desc.Samples != 1 ||
+        m_Desc.Width != dst->m_Desc.Width || m_Desc.Height != dst->m_Desc.Height ||
+        dst->m_ColorAttachments.size() > s_MaxDrawBuffers ||
+        !m_DepthAttachment || !dst->m_DepthAttachment || m_ColorAttachments.size() < 2 || dst->m_ColorAttachments.size() < 2 ||
+        m_ColorAttachmentDescriptors[1].TextureFormat != FramebufferTextureFormat::RED_INTEGER ||
+        dst->m_ColorAttachmentDescriptors[1].TextureFormat != FramebufferTextureFormat::RED_INTEGER)
+        return false;
+    GLint readFbo, drawFbo, readBuffer;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ID);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst->m_ID);
+    glGetIntegerv(GL_READ_BUFFER, &readBuffer);
+    GLenum buffers[s_MaxDrawBuffers]{};
+    for (size_t i = 0; i < dst->m_ColorAttachments.size(); ++i)
+    {
+        GLint value;
+        glGetIntegerv(GL_DRAW_BUFFER0 + GLenum(i), &value);
+        buffers[i] = GLenum(value);
+    }
+    glReadBuffer(GL_COLOR_ATTACHMENT1);
+    glDrawBuffer(GL_COLOR_ATTACHMENT1);
+    glBlitFramebuffer(0, 0, static_cast<GLint>(m_Desc.Width), static_cast<GLint>(m_Desc.Height),
+        0, 0, static_cast<GLint>(dst->m_Desc.Width), static_cast<GLint>(dst->m_Desc.Height),
+        GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glReadBuffer(static_cast<GLenum>(readBuffer));
+    glDrawBuffers(GLsizei(dst->m_ColorAttachments.size()), buffers);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
     return true;
 }

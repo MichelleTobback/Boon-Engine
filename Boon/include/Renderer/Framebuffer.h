@@ -12,6 +12,7 @@ namespace Boon
 
 		// Color
 		RGBA8,
+		RGBA16F,
 		RED_INTEGER,
 
 		// Depth/stencil
@@ -65,8 +66,10 @@ namespace Boon
 
         // Sample a completed, single-sample colour attachment. Bind again after resize.
         virtual bool BindColor(uint32_t, uint32_t) const { return false; }
+        virtual bool BindDepth(uint32_t) const { return false; }
         // Centre a native-pixel view on the drawable. Return the bottom-left destination rectangle.
         virtual bool CopyPixelsTo(Framebuffer&, uint32_t) const { return false; }
+        virtual bool CopyDepthAndIDTo(Framebuffer&) const { return false; }
         virtual glm::ivec4 PresentPixels(int, int) const { return {}; }
 
         virtual void Resize(uint32_t width, uint32_t height) = 0;

@@ -11,6 +11,7 @@
 #include "Renderer/Renderer3D.h"
 #include "Renderer/RenderPass.h"
 #include "Renderer/Passes/RenderPass2D.h"
+#include "Renderer/Passes/MeshRenderPass.h"
 #include "Renderer/Material.h"
 #include "Renderer/MaterialFactory.h"
 
@@ -70,6 +71,7 @@ Boon::SceneRenderer::SceneRenderer(const SceneRendererCreateInfo& desc)
 	m_pRenderer2D = std::make_unique<Renderer2D>(renderer2dDesc);
 	m_pRenderer3D = std::make_unique<Renderer3D>();
 
+	AddPass(std::make_unique<MeshRenderPass>(assetLib, *m_pOutputFB));
 	AddPass(std::make_unique<SpriteRenderPass>(m_pDefaultQuadMaterial));
 	AddPass(std::make_unique<TextureRenderPass>(m_pDefaultQuadMaterial));
 	AddPass(std::make_unique<TilemapRenderPass>(m_pDefaultTilemapMaterial));
@@ -81,17 +83,21 @@ Boon::SceneRenderer::~SceneRenderer()
 
 void Boon::SceneRenderer::Render(Camera* camera, TransformComponent* cameraTransform)
 {
+    ++m_FrameNumber;
+    m_pRenderer3D->ResetStatistics();
+    if (m_ViewportDirty && m_ViewportWidth > 0 && m_ViewportHeight > 0)
+    {
+        m_pOutputFB->Resize(m_ViewportWidth, m_ViewportHeight);
+        m_ViewportDirty = false;
+    }
     if (auto* canvas = m_pScene->GetRegistry().ctx().find<Canvas2D>())
     {
-        if (m_ViewportDirty && m_ViewportWidth > 0 && m_ViewportHeight > 0)
-        {
-            m_pOutputFB->Resize(m_ViewportWidth, m_ViewportHeight);
-            m_ViewportDirty = false;
-        }
         canvas->Render(*m_pOutputFB);
         return;
     }
 	RenderContext context{ *m_pScene, *m_pRenderer2D, *m_pRenderer3D, *m_pObjectUniformBuffer };
+	context.FrameNumber = m_FrameNumber;
+    context.EditorVisibility = EditorVisibility && !m_pScene->IsRunning();
 
 	if (m_bPassesDirty)
 	{
@@ -132,7 +138,9 @@ void Boon::SceneRenderer::BeginScene(RenderContext& ctx, Camera* camera, Transfo
 
 			if (cam.Active)
 			{
-				camera = &cam.Camera;
+				if (cam.ViewportSize && m_ViewportWidth > 0 && m_ViewportHeight > 0)
+                    cam.Camera.SetAspectRatio(float(m_ViewportWidth), float(m_ViewportHeight));
+                camera = &cam.Camera;
 				cameraTransform = &transform;
 				break;
 			}
@@ -150,7 +158,14 @@ void Boon::SceneRenderer::BeginScene(RenderContext& ctx, Camera* camera, Transfo
 		m_CameraData.ViewProjection = glm::mat4(1.0f);
 	}
 
-	m_pCameraUniformBuffer->SetValue(m_CameraData);
+	m_CameraData.Eye = cameraTransform ? glm::vec4(cameraTransform->GetWorldPosition(), 1.f) : glm::vec4(0.f);
+	ctx.ViewProjection = m_CameraData.ViewProjection;
+	ctx.ActiveCamera = camera && cameraTransform ? camera : nullptr;
+	ctx.CameraBuffer = m_pCameraUniformBuffer.get();
+    ctx.Eye = glm::vec3(m_CameraData.Eye);
+    if (cameraTransform) ctx.Forward = cameraTransform->GetForward();
+    if (camera) { ctx.Near = camera->GetNear(); ctx.Far = camera->GetFar(); }
+    m_pCameraUniformBuffer->SetValue(m_CameraData);
 
 	m_pOutputFB->Bind();
 	m_pOutputFB->ClearColorAttachment(0, { 0.f, 0.f, 0.f, 1.f });
@@ -168,20 +183,6 @@ void Boon::SceneRenderer::EndScene(RenderContext& ctx)
 
 	m_pOutputFB->Unbind();
 
-	if (m_ViewportDirty)
-	{
-		m_pOutputFB->Resize(m_ViewportWidth, m_ViewportHeight);
-
-		auto view = m_pScene->GetRegistry().view<CameraComponent>();
-		for (auto entity : view)
-		{
-			CameraComponent& cam = view.get<CameraComponent>(entity);
-
-			cam.Camera.SetAspectRatio((float)m_ViewportWidth, (float)m_ViewportHeight);
-		}
-
-		m_ViewportDirty = false;
-	}
 }
 
 void Boon::SceneRenderer::SetViewport(int width, int height)

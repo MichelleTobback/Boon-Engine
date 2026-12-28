@@ -12,7 +12,9 @@ namespace Boon
 		R8,
 		RGB8,
 		RGBA8,
-		RGBA32F
+		RGBA32F,
+		SRGB8,
+		SRGBA8
 	};
 
 	enum class ImageFilter
@@ -93,6 +95,7 @@ namespace Boon
 	class Texture2D : public Texture
 	{
 	public:
+		virtual void SetAnisotropy(int) {}
 		static std::shared_ptr<Texture2D> Create(const TextureDescriptor& descriptor);
 	};
 

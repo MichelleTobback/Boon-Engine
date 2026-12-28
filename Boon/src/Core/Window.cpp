@@ -156,12 +156,20 @@ namespace Boon
 
         void Update()
         {
+            // GLFW is linked statically. Service requests from game DLLs on
+            // the host's initialized copy of GLFW during the window tick.
+            if (m_TitleDirty && m_pWindow)
+            {
+                glfwSetWindowTitle(m_pWindow, m_Desc.name.c_str());
+                m_TitleDirty = false;
+            }
             glfwPollEvents();
         }
 
+        bool CloseRequested = false;
         bool ShouldClose() const
         {
-            return m_pWindow ? glfwWindowShouldClose(m_pWindow) : true;
+            return CloseRequested || !m_pWindow || glfwWindowShouldClose(m_pWindow);
         }
 
         void* GetApiWindow()
@@ -182,10 +190,11 @@ namespace Boon
 
         void SetTitle(const std::string& title)
         {
-            m_Desc.name = title;
-
-            if (m_pWindow)
-                glfwSetWindowTitle(m_pWindow, title.c_str());
+            if (m_Desc.name != title)
+            {
+                m_Desc.name = title;
+                m_TitleDirty = true;
+            }
         }
 
         uint32_t GetWidth() const
@@ -256,6 +265,7 @@ namespace Boon
 
     private:
         WindowDesc m_Desc;
+        bool m_TitleDirty = false;
         GLFWwindow* m_pWindow{ nullptr };
     };
 
@@ -293,6 +303,11 @@ namespace Boon
 
         m_pImpl->Update();
         return ShouldClose();
+    }
+
+    void Window::RequestClose()
+    {
+        if (m_pImpl) m_pImpl->CloseRequested = true;
     }
 
     bool Window::ShouldClose() const

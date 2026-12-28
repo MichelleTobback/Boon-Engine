@@ -124,6 +124,9 @@ namespace Boon
 
         void InitClientScene(NetConnection* conn);
         bool CanReceiveServerRPC(UUID target, uint64_t sender) const;
+        // Transfer input ownership only. Authority remains with the server.
+        bool SetOwner(const UUID& uuid, uint64_t ownerConnection);
+        void OnConnectionLost(uint64_t connectionId);
 
     private:
         void HandleSpawnPacket(NetConnection* sender, NetPacket& pkt);
@@ -131,6 +134,7 @@ namespace Boon
         void HandleComponentPacket(NetConnection* sender, NetPacket& pkt);
         void HandleLoadScenePacket(NetConnection* sender, NetPacket& pkt);
         void HandleClientSceneInitPacket(NetConnection* sender, NetPacket& pkt);
+        void HandleOwnershipPacket(NetConnection* sender, NetPacket& pkt);
 
         void SendSpawnTo(NetConnection* conn, const GameObject& obj);
         void SendDespawnTo(NetConnection* conn, const UUID& uuid);

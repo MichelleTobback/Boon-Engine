@@ -1,4 +1,4 @@
-﻿#include "Networking/NetRepCore.h"
+#include "Networking/NetRepCore.h"
 #include "Networking/NetScene.h"
 #include "Networking/NetDriver.h"
 
@@ -91,7 +91,11 @@ namespace Boon
                 }
             }
         }
-        if (tick) m_ReceivedTick = tick;
+        if (tick)
+        {
+            m_ReceivedTick = tick;
+            scene.GetDriver()->AcceptSnapshot(tick, pkt.GetTickRate());
+        }
     }
 
 
@@ -104,6 +108,9 @@ namespace Boon
         // Rebase all peers on join and periodically, even if the last delta
         // was dropped and the object has since stopped changing.
         const auto now = std::chrono::steady_clock::now();
+        const auto rate = scene.GetDriver()->GetSnapshotRate();
+        const auto tick = scene.GetDriver()->GetServerTick();
+        if (rate && (!tick || tick == m_SendTick)) return;
         const bool full = now >= m_NextSnapshot;
         if (full) m_NextSnapshot = now + std::chrono::milliseconds(500);
 
@@ -174,7 +181,10 @@ namespace Boon
                             uint8_t* cur = (uint8_t*)inst + rf.Offset();
                             uint8_t* old = repInst.snapshot.DataAt(rf.Packedoffset);
 
-                            if (full || memcmp(cur, old, rf.Size()) != 0)
+                            // Keep a pose and its input acknowledgement atomic under packet loss.
+                            // This also repairs a lost final movement without a reliable full refresh.
+                            if (full || (rate && comp.cls->hash == FNV1a32("NetTransform3D")) ||
+                                memcmp(cur, old, rf.Size()) != 0)
                             {
                                 dirtyMask |= flag;
                                 blob.WriteRaw(cur, rf.Size());
@@ -215,12 +225,14 @@ namespace Boon
         // Patch objectCount
         std::memcpy(ser.GetBuffer().Data() + objectCountByteOffset, &objectCount, sizeof(objectCount));
 
-        if (objectCount == 0)
+        if (!rate && objectCount == 0)
             return;
 
         NetPacket pkt(ENetPacketType::Replication);
-        if (++m_SendTick == 0) ++m_SendTick;
-        pkt.SetServerTick(m_SendTick);
+        // Empty fixed snapshots are clock samples, even while the world is idle.
+        if (rate) m_SendTick = tick;
+        else if (++m_SendTick == 0) ++m_SendTick;
+        pkt.SetServerTick(m_SendTick, rate);
         pkt.WriteBytes(ser.Data(), ser.Size());
         scene.GetDriver()->Broadcast(pkt, full);
     }

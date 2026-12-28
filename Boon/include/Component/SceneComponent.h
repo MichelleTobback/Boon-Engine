@@ -7,6 +7,9 @@ namespace Boon
 	class SceneComponent final
 	{
 	public:
+		// TransformComponent keeps a pointer to its owning hierarchy node.
+		static constexpr bool in_place_delete = true;
+
 		class Iterator
 		{
 		public:
@@ -43,7 +46,13 @@ namespace Boon
 		Iterator begin() { return Iterator(m_Children.begin(), m_pScene); }
 		Iterator end() { return Iterator(m_Children.end(), m_pScene); }
 
-		SceneComponent() = default;
+		// Authoring data is absent from legacy scenes and has no gameplay effect.
+        enum EditorFlag : uint8_t { Folder = 1, Locked = 2, Hidden = 4 };
+        uint8_t EditorFlags = 0;
+        bool HasFlagInHierarchy(EditorFlag flag) const;
+        std::string PrefabLink;
+
+        SceneComponent() = default;
 		SceneComponent(GameObject owner, GameObject parent = GameObject());
 
 		SceneComponent& operator=(const SceneComponent& other);
